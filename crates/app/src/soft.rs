@@ -277,7 +277,7 @@ impl Painter {
             if clip[0] >= clip[2] || clip[1] >= clip[3] {
                 continue;
             }
-            for t in mesh.indices.chunks_exact(3) {
+            for t in mesh.indices.as_chunks::<3>().0 {
                 let v = [0, 1, 2].map(|i| &mesh.vertices[t[i] as usize]);
                 triangle(buf, w, clip, ppp, v, tex);
             }
