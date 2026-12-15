@@ -946,86 +946,118 @@ impl App {
                     .stroke(Stroke::new(1.0, BORDER)),
             )
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    if let Some(p) = &self.project {
-                        let s = p.stats(ROOT);
-                        ui.label(
-                            RichText::new(format!(
-                                "{} {} · {} {} · {}",
-                                s.files,
-                                tr!(l, "files", "Dateien"),
-                                s.dirs,
-                                tr!(l, "folders", "Ordner"),
-                                human_size(s.bytes)
-                            ))
-                            .color(WEAK)
-                            .size(12.5),
-                        );
-                        if !self.selection.is_empty() {
-                            let sel: u64 = self.selection.iter().map(|&i| p.stats(i).bytes).sum();
+                // Job (right) is laid out first so the stats (left) only get the space that is left
+                // and get cut off with … instead of being painted underneath.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(job) = &self.job {
+                        if ui
+                            .add(egui::Button::new(RichText::new(ic::X).color(RED)).frame(false))
+                            .on_hover_text(tr!(l, "Cancel", "Abbrechen"))
+                            .clicked()
+                        {
+                            job.progress.cancel();
+                        }
+                        let pr = &job.progress;
+                        let f = pr.fraction();
+                        let done = pr.done.load(std::sync::atomic::Ordering::Relaxed);
+                        let secs = job.started.elapsed().as_secs_f64().max(0.001);
+                        let speed = done as f64 / secs;
+                        let total = pr.total.load(std::sync::atomic::Ordering::Relaxed);
+                        if total > 0 && speed > 0.0 {
+                            let eta = ((total.saturating_sub(done)) as f64 / speed) as u64;
                             ui.label(
                                 RichText::new(format!(
-                                    "· {} {} ({})",
-                                    self.selection.len(),
-                                    tr!(l, "selected", "ausgewählt"),
-                                    human_size(sel)
+                                    "{}/s · ETA {}:{:02}",
+                                    human_size(speed as u64),
+                                    eta / 60,
+                                    eta % 60
                                 ))
-                                .color(CYAN)
-                                .size(12.5),
+                                .color(WEAK)
+                                .size(12.5)
+                                .monospace(),
                             );
                         }
-                    } else {
-                        ui.label(
-                            RichText::new(tr!(l, "Ready", "Bereit"))
-                                .color(WEAK)
-                                .size(12.5),
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(
+                                if ui.available_width() > 900.0 {
+                                    220.0
+                                } else {
+                                    120.0
+                                },
+                                8.0,
+                            ),
+                            Sense::hover(),
                         );
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(job) = &self.job {
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new(ic::X).color(RED)).frame(false),
+                        ui.painter().rect_filled(r, CornerRadius::same(4), BG3);
+                        if f > 0.0 {
+                            let fr =
+                                egui::Rect::from_min_size(r.min, vec2(r.width() * f, r.height()));
+                            theme::gradient(&ui.painter().with_clip_rect(fr), r, VIOLET, CYAN);
+                        }
+                        ui.label(
+                            RichText::new(format!("{:.0}%", f * 100.0))
+                                .size(12.5)
+                                .strong(),
+                        );
+                        // Cap the job name so the file stats on the left keep room too.
+                        let lw = (ui.available_width() * 0.4).max(60.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(lw, 20.0),
+                            Layout::right_to_left(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&job.label).size(12.5))
+                                        .truncate(),
                                 )
-                                .on_hover_text(tr!(l, "Cancel", "Abbrechen"))
-                                .clicked()
-                            {
-                                job.progress.cancel();
-                            }
-                            let pr = &job.progress;
-                            let f = pr.fraction();
-                            let done = pr.done.load(std::sync::atomic::Ordering::Relaxed);
-                            let secs = job.started.elapsed().as_secs_f64().max(0.001);
-                            let speed = done as f64 / secs;
-                            let total = pr.total.load(std::sync::atomic::Ordering::Relaxed);
-                            if total > 0 && speed > 0.0 {
-                                let eta = ((total.saturating_sub(done)) as f64 / speed) as u64;
-                                ui.label(
+                                .on_hover_text(&job.label);
+                            },
+                        );
+                        ui.add(egui::Spinner::new().size(14.0).color(CYAN));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if let Some(p) = &self.project {
+                            let s = p.stats(ROOT);
+                            ui.add(
+                                egui::Label::new(
                                     RichText::new(format!(
-                                        "{}/s · ETA {}:{:02}",
-                                        human_size(speed as u64),
-                                        eta / 60,
-                                        eta % 60
+                                        "{} {} · {} {} · {}",
+                                        s.files,
+                                        tr!(l, "files", "Dateien"),
+                                        s.dirs,
+                                        tr!(l, "folders", "Ordner"),
+                                        human_size(s.bytes)
                                     ))
                                     .color(WEAK)
-                                    .size(12.5)
-                                    .monospace(),
-                                );
-                            }
-                            let (r, _) = ui.allocate_exact_size(vec2(220.0, 8.0), Sense::hover());
-                            ui.painter().rect_filled(r, CornerRadius::same(4), BG3);
-                            if f > 0.0 {
-                                let fr = egui::Rect::from_min_size(
-                                    r.min,
-                                    vec2(r.width() * f, r.height()),
-                                );
-                                theme::gradient(&ui.painter().with_clip_rect(fr), r, VIOLET, CYAN);
-                            }
-                            ui.label(
-                                RichText::new(format!("{}  {:.0}%", job.label, f * 100.0))
                                     .size(12.5),
+                                )
+                                .truncate(),
                             );
-                            ui.add(egui::Spinner::new().size(14.0).color(CYAN));
+                            if !self.selection.is_empty() {
+                                let sel: u64 =
+                                    self.selection.iter().map(|&i| p.stats(i).bytes).sum();
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!(
+                                            "· {} {} ({})",
+                                            self.selection.len(),
+                                            tr!(l, "selected", "ausgewählt"),
+                                            human_size(sel)
+                                        ))
+                                        .color(CYAN)
+                                        .size(12.5),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                        } else {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(tr!(l, "Ready", "Bereit"))
+                                        .color(WEAK)
+                                        .size(12.5),
+                                )
+                                .truncate(),
+                            );
                         }
                     });
                 });
