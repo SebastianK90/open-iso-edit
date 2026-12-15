@@ -20,7 +20,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release -p open-iso-edit
       - shell: bash
@@ -37,7 +37,7 @@ jobs:
     # Oldest supported runner: the AppImage then runs on any distro with glibc >= 2.35.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release -p open-iso-edit
       - run: |
