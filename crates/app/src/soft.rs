@@ -64,13 +64,13 @@ impl<F: FnMut(&mut egui::Ui)> ApplicationHandler<Instant> for Host<F> {
             return;
         }
         let mut builder = self.builder.clone();
-        // Open centred on the primary monitor.
+        // Open centred on the primary monitor; +40 accounts for title bar and taskbar.
         if let (Some(m), Some(size)) = (el.primary_monitor(), builder.inner_size) {
             let s = m.scale_factor() as f32;
             let (p, ms) = (m.position(), m.size());
             builder = builder.with_position([
                 (p.x as f32 + (ms.width as f32 - size.x * s) / 2.0).max(0.0) / s,
-                (p.y as f32 + (ms.height as f32 - size.y * s) / 2.0).max(0.0) / s,
+                (p.y as f32 + (ms.height as f32 - (size.y + 40.0) * s) / 2.0).max(0.0) / s,
             ]);
         }
         let window = Rc::new(egui_winit::create_window(&self.ctx, el, &builder).expect("window"));
