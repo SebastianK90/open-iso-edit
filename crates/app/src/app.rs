@@ -33,14 +33,15 @@ enum Done {
 }
 
 struct Job {
-    label: String,
+    /// English and German, so a language switch while it runs still shows the right text.
+    label: [String; 2],
     progress: Arc<Progress>,
     started: Instant,
     rx: Receiver<Done>,
 }
 
 fn spawn(
-    label: String,
+    label: [String; 2],
     ctx: &egui::Context,
     f: impl FnOnce(&Progress) -> Done + Send + 'static,
 ) -> Job {
@@ -237,11 +238,10 @@ impl App {
     fn open_path(&mut self, path: PathBuf, ctx: &egui::Context) {
         let p2 = path.clone();
         self.job = Some(spawn(
-            format!(
-                "{} {}",
-                tr!(self.lang, "Opening", "Öffne"),
-                file_name(&path)
-            ),
+            [
+                format!("Opening {}", file_name(&path)),
+                format!("Öffne {}", file_name(&path)),
+            ],
             ctx,
             move |_| match Project::open(&p2) {
                 Ok(p) => Done::Opened(Box::new(p), p2),
@@ -270,11 +270,10 @@ impl App {
         let Some(out) = dlg.save_file() else { return };
         let p = p.clone();
         self.job = Some(spawn(
-            format!(
-                "{} {}",
-                tr!(self.lang, "Writing", "Schreibe"),
-                file_name(&out)
-            ),
+            [
+                format!("Writing {}", file_name(&out)),
+                format!("Schreibe {}", file_name(&out)),
+            ],
             ctx,
             move |pr| {
                 match isocore::writer::write_iso(&p, &out, Default::default(), pr) {
@@ -299,7 +298,7 @@ impl App {
         };
         let p = p.clone();
         self.job = Some(spawn(
-            tr!(self.lang, "Extracting", "Extrahiere").into(),
+            ["Extracting".into(), "Extrahiere".into()],
             ctx,
             move |pr| match isocore::extract::extract(&p, &ids, &dest, pr) {
                 Ok(n) => Done::Extracted(n, dest),
@@ -321,7 +320,7 @@ impl App {
         let Some(file) = file else { return };
         let f2 = file.clone();
         self.job = Some(spawn(
-            tr!(self.lang, "Calculating checksums", "Berechne Prüfsummen").into(),
+            ["Calculating checksums".into(), "Berechne Prüfsummen".into()],
             ctx,
             move |pr| match isocore::hash::hash_file(&f2, pr) {
                 Ok(h) => Done::Hashed(h, f2),
@@ -791,7 +790,7 @@ impl App {
                         ic::FOLDER_OPEN,
                         tr!(l, "Open", "Öffnen"),
                         idle,
-                        "Ctrl+O",
+                        tr!(l, "Ctrl+O", "Strg+O"),
                     ) {
                         self.guard(Pending::Open(None), &ctx);
                     }
@@ -808,7 +807,7 @@ impl App {
                     .corner_radius(CornerRadius::same(8));
                     if ui
                         .add_enabled(has && idle, save)
-                        .on_hover_text("Ctrl+S")
+                        .on_hover_text(tr!(l, "Ctrl+S", "Strg+S"))
                         .clicked()
                     {
                         self.save(&ctx);
@@ -924,7 +923,7 @@ impl App {
                                     .hint_text(format!(
                                         "{}  {}",
                                         ic::MAGNIFYING_GLASS,
-                                        tr!(l, "Search in image…", "Im Abbild suchen…")
+                                        tr!(l, "Search…", "Suchen…")
                                     ))
                                     .desired_width(if tight { 150.0 } else { 240.0 })
                                     .margin(Margin::symmetric(10, 6)),
@@ -946,6 +945,39 @@ impl App {
                     .stroke(Stroke::new(1.0, BORDER)),
             )
             .show(ui, |ui| {
+                let (stats, sel) = match &self.project {
+                    Some(p) => {
+                        let s = p.stats(ROOT);
+                        let stats = format!(
+                            "{} {} · {} {} · {}",
+                            s.files,
+                            tr!(l, "files", "Dateien"),
+                            s.dirs,
+                            tr!(l, "folders", "Ordner"),
+                            human_size(s.bytes)
+                        );
+                        let sel = (!self.selection.is_empty()).then(|| {
+                            let b: u64 = self.selection.iter().map(|&i| p.stats(i).bytes).sum();
+                            format!(
+                                "· {} {} ({})",
+                                self.selection.len(),
+                                tr!(l, "selected", "ausgewählt"),
+                                human_size(b)
+                            )
+                        });
+                        (stats, sel)
+                    }
+                    None => (tr!(l, "Ready", "Bereit").to_string(), None),
+                };
+                let text_w = |t: &str| {
+                    ui.painter()
+                        .layout_no_wrap(t.into(), egui::FontId::proportional(12.5), WEAK)
+                        .size()
+                        .x
+                };
+                // Width the stats need; the job name gets whatever is left after them.
+                let stats_w =
+                    text_w(&stats) + sel.as_deref().map_or(0.0, |t| text_w(t) + 8.0) + 16.0;
                 // Job (right) is laid out first so the stats (left) only get the space that is left
                 // and get cut off with … instead of being painted underneath.
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -999,64 +1031,32 @@ impl App {
                                 .size(12.5)
                                 .strong(),
                         );
-                        // Cap the job name so the file stats on the left keep room too.
-                        let lw = (ui.available_width() * 0.4).max(60.0);
+                        let lw = (ui.available_width() - stats_w - 24.0).max(80.0);
                         ui.allocate_ui_with_layout(
                             vec2(lw, 20.0),
                             Layout::right_to_left(Align::Center),
                             |ui| {
                                 ui.add(
-                                    egui::Label::new(RichText::new(&job.label).size(12.5))
-                                        .truncate(),
+                                    egui::Label::new(
+                                        RichText::new(&job.label[(l == Lang::De) as usize])
+                                            .size(12.5),
+                                    )
+                                    .truncate(),
                                 )
-                                .on_hover_text(&job.label);
+                                .on_hover_text(&job.label[(l == Lang::De) as usize]);
                             },
                         );
                         ui.add(egui::Spinner::new().size(14.0).color(CYAN));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        if let Some(p) = &self.project {
-                            let s = p.stats(ROOT);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(format!(
-                                        "{} {} · {} {} · {}",
-                                        s.files,
-                                        tr!(l, "files", "Dateien"),
-                                        s.dirs,
-                                        tr!(l, "folders", "Ordner"),
-                                        human_size(s.bytes)
-                                    ))
-                                    .color(WEAK)
-                                    .size(12.5),
-                                )
+                        ui.add(
+                            egui::Label::new(RichText::new(stats).color(WEAK).size(12.5))
                                 .truncate(),
-                            );
-                            if !self.selection.is_empty() {
-                                let sel: u64 =
-                                    self.selection.iter().map(|&i| p.stats(i).bytes).sum();
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(format!(
-                                            "· {} {} ({})",
-                                            self.selection.len(),
-                                            tr!(l, "selected", "ausgewählt"),
-                                            human_size(sel)
-                                        ))
-                                        .color(CYAN)
-                                        .size(12.5),
-                                    )
+                        );
+                        if let Some(sel) = sel {
+                            ui.add(
+                                egui::Label::new(RichText::new(sel).color(CYAN).size(12.5))
                                     .truncate(),
-                                );
-                            }
-                        } else {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(tr!(l, "Ready", "Bereit"))
-                                        .color(WEAK)
-                                        .size(12.5),
-                                )
-                                .truncate(),
                             );
                         }
                     });
@@ -1126,7 +1126,7 @@ impl App {
             egui::FontSelection::Default,
             Align::Center,
         );
-        RichText::new(label)
+        RichText::new(&label)
             .color(if sel {
                 TEXT
             } else {
@@ -1139,8 +1139,13 @@ impl App {
                 Align::Center,
             );
         let clicked = |ui: &mut egui::Ui| {
-            ui.add(egui::Button::selectable(sel, job.clone()).frame_when_inactive(false))
-                .clicked()
+            ui.add(
+                egui::Button::selectable(sel, job.clone())
+                    .frame_when_inactive(false)
+                    .truncate(),
+            )
+            .on_hover_text(&label)
+            .clicked()
         };
         if kids.is_empty() {
             ui.horizontal(|ui| {
@@ -1185,7 +1190,7 @@ impl App {
                 let p = self.project.as_mut().unwrap();
                 theme::card(ui, |ui| {
                     ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME")).size(11.0).color(WEAK).strong());
-                    let r = ui.add(egui::TextEdit::singleline(&mut p.volume_label).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)).margin(Margin::symmetric(8, 6)));
+                    let r = ui.add(egui::TextEdit::singleline(&mut p.volume_label).desired_width(f32::INFINITY).font(egui::FontId::proportional(13.0)).margin(Margin::symmetric(8, 6)));
                     if r.changed() {
                         p.dirty = true;
                     }
@@ -1541,7 +1546,15 @@ impl App {
                         });
                         row.col(|ui| {
                             let s = if n.is_dir() {
-                                format!("{} {}", n.children.len(), tr!(l, "items", "Elemente"))
+                                format!(
+                                    "{} {}",
+                                    n.children.len(),
+                                    if n.children.len() == 1 {
+                                        tr!(l, "item", "Element")
+                                    } else {
+                                        tr!(l, "items", "Elemente")
+                                    }
+                                )
                             } else {
                                 human_size(n.size)
                             };
@@ -2293,11 +2306,10 @@ impl App {
         }
         if let Some((image, dev, verify)) = start_usb {
             self.dialog = Dialog::None;
-            let label = format!(
-                "{} {}",
-                tr!(l, "Writing to", "Schreibe auf"),
-                dev.path.display()
-            );
+            let label = [
+                format!("Writing to {}", dev.path.display()),
+                format!("Schreibe auf {}", dev.path.display()),
+            ];
             self.job = Some(spawn(
                 label,
                 ctx,
