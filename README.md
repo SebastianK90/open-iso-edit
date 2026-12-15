@@ -47,7 +47,7 @@ Measured on a 4-core VM, 2.8 GB folder with 2,001 files, warm page cache (second
 
 ## Build
 
-Requires Rust 1.85+ (`rustup` recommended).
+Requires Rust 1.88+ (`rustup` recommended).
 
 ```bash
 git clone https://github.com/SebastianK90/open-iso-edit
