@@ -47,6 +47,15 @@ Measured on a 4-core VM, 2.8 GB folder with 2,001 files, warm page cache (second
 | Extract whole image | **0.9** | 2.9 | – | 1.4 |
 | MD5 + SHA-1 + SHA-256 + CRC32 | **7.4** | – | – | 12.5 (coreutils + 7z, one after another) |
 
+## Download
+
+Prebuilt binaries are on the [Releases](https://github.com/SebastianK90/open-iso-edit/releases) page:
+
+* **Windows:** `open-iso-edit-windows-x64.exe`, a single file with no install step.
+* **Linux:** `open-iso-edit-x86_64.AppImage`. Run `chmod +x open-iso-edit-*.AppImage` and start it.
+  It works on Ubuntu 22.04 or newer, Arch/CachyOS, Fedora and other distros with glibc 2.35+.
+  If FUSE is missing, run it with `--appimage-extract-and-run`.
+
 ## Build
 
 Requires Rust 1.88+ (`rustup` recommended).
