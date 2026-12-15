@@ -2,22 +2,18 @@
 
 mod app;
 mod i18n;
+mod soft;
 mod theme;
 
-fn main() -> eframe::Result {
+fn main() -> Result<(), winit::error::EventLoopError> {
     let open = std::env::args_os().nth(1).map(std::path::PathBuf::from);
-    let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("open-iso-edit")
-            .with_app_id("open-iso-edit")
-            .with_inner_size([1320.0, 820.0])
-            .with_min_inner_size([900.0, 560.0])
-            .with_icon(theme::icon()),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "open-iso-edit",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, open)))),
-    )
+    let viewport = egui::ViewportBuilder::default()
+        .with_title("open-iso-edit")
+        .with_app_id("open-iso-edit")
+        .with_inner_size([924.0, 574.0])
+        .with_min_inner_size([760.0, 480.0])
+        .with_icon(theme::icon());
+    let ctx = egui::Context::default();
+    let mut app = app::App::new(&ctx, open);
+    soft::run(ctx, viewport, move |ui| app.ui(ui))
 }

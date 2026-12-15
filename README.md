@@ -36,6 +36,8 @@ Keyboard: `Ctrl+O` open · `Ctrl+N` new · `Ctrl+S` save ISO · `Ctrl+E` extract
   (in-kernel copies, reflinks on btrfs/XFS) and run in parallel across files (rayon).
 * Checksums read the file once and feed four hash threads at the same time.
 * Release builds use fat LTO, one codegen unit and `panic = "abort"`.
+* The UI is drawn by a small built-in CPU renderer (no GPU driver needed, works in VMs and over RDP).
+  Together with subset fonts this keeps the Windows `.exe` at about 3.6 MB.
 
 Measured on a 4-core VM, 2.8 GB folder with 2,001 files, warm page cache (seconds, lower is better):
 
@@ -79,7 +81,7 @@ oie hash  image.iso
 
 ```
 crates/isocore   engine: readers (ISO 9660/Joliet/RR, UDF), writer, El Torito, extract, hash, USB
-crates/app       egui desktop app (theme, i18n, UI)
+crates/app       egui desktop app (theme, i18n, UI, CPU renderer in soft.rs)
 ```
 
 Tests: `cargo test --workspace` (round trips, boot entries, and interop with `xorriso` when installed).

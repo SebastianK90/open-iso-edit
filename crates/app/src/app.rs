@@ -3,7 +3,7 @@ use crate::theme::{
     self, AMBER, BG0, BG1, BG2, BG3, BORDER, CYAN, FOLDER, GREEN, RED, TEXT, VIOLET, WEAK,
 };
 use crate::tr;
-use eframe::egui::{
+use egui::{
     self, Align, Color32, CornerRadius, Key, Layout, Margin, Modifiers, RichText, Sense, Stroke,
     vec2,
 };
@@ -124,16 +124,13 @@ pub struct App {
     dialog: Dialog,
     toasts: Vec<Toast>,
     allow_close: bool,
+    title: String,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
-        theme::apply(&cc.egui_ctx);
-        let lang = cc
-            .storage
-            .and_then(|s| s.get_string("lang"))
-            .and_then(|c| Lang::from_code(&c))
-            .unwrap_or_else(Lang::detect);
+    pub fn new(ctx: &egui::Context, open: Option<PathBuf>) -> Self {
+        theme::apply(ctx);
+        let lang = Lang::load();
         let mut app = App {
             lang,
             project: None,
@@ -147,12 +144,13 @@ impl App {
             dialog: Dialog::None,
             toasts: vec![],
             allow_close: false,
+            title: String::new(),
         };
         if let Some(p) = open {
             if p.is_dir() {
                 app.load_folder(&p);
             } else {
-                app.open_path(p, &cc.egui_ctx);
+                app.open_path(p, ctx);
             }
         }
         app
@@ -543,12 +541,8 @@ fn icon_for(n: &isocore::Node) -> (&'static str, Color32) {
 // ---------------------------------------------------------------------------
 // UI
 
-impl eframe::App for App {
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        storage.set_string("lang", self.lang.code().into());
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl App {
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.poll_job();
         if self.busy() {
@@ -570,7 +564,11 @@ impl eframe::App for App {
             (None, true) => "● open-iso-edit".into(),
             (None, false) => "open-iso-edit".into(),
         };
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        // Sending a command requests a repaint, so only send changes (else it repaints forever).
+        if title != self.title {
+            self.title = title.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
 
         // Drag & drop from the file manager.
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -685,6 +683,7 @@ impl App {
                             .min_size(vec2(34.0, 24.0));
                             if ui.add(b).clicked() {
                                 self.lang = l;
+                                l.save();
                             }
                         }
                         ui.label(RichText::new(ic::TRANSLATE).color(WEAK).size(16.0));
@@ -746,8 +745,10 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // Long (German) labels: fold the editing tools into icons on narrow windows.
-                    let compact =
-                        ui.available_width() < if l == Lang::De { 1560.0 } else { 1300.0 };
+                    let w = ui.available_width();
+                    let compact = w < if l == Lang::De { 1560.0 } else { 1300.0 };
+                    // Very narrow: the remaining tools become icons too.
+                    let tight = w < if l == Lang::De { 1180.0 } else { 1020.0 };
                     let sep = |ui: &mut egui::Ui| {
                         ui.add_space(4.0);
                         let (r, _) = ui.allocate_exact_size(vec2(1.0, 22.0), Sense::hover());
@@ -875,7 +876,7 @@ impl App {
                         self.delete_selection();
                     }
                     sep(ui);
-                    if Self::tool(
+                    if Self::tool_c(
                         ui,
                         ic::EXPORT,
                         tr!(l, "Extract", "Extrahieren"),
@@ -885,6 +886,7 @@ impl App {
                             "Extract selection (or current folder) – Ctrl+E",
                             "Auswahl (oder aktuellen Ordner) extrahieren – Strg+E"
                         ),
+                        tight,
                     ) {
                         let ids = if self.selection.is_empty() {
                             vec![self.cwd]
@@ -893,22 +895,24 @@ impl App {
                         };
                         self.extract(ids, &ctx);
                     }
-                    if Self::tool(
+                    if Self::tool_c(
                         ui,
                         ic::FINGERPRINT,
                         tr!(l, "Checksums", "Prüfsummen"),
                         idle,
                         "MD5 · SHA-1 · SHA-256 · CRC32",
+                        tight,
                     ) {
                         self.hash(&ctx);
                     }
                     if isocore::usb::SUPPORTED
-                        && Self::tool(
+                        && Self::tool_c(
                             ui,
                             ic::USB,
                             tr!(l, "Write to USB", "Auf USB schreiben"),
                             idle,
                             "",
+                            tight,
                         )
                     {
                         self.open_usb();
@@ -922,7 +926,7 @@ impl App {
                                         ic::MAGNIFYING_GLASS,
                                         tr!(l, "Search in image…", "Im Abbild suchen…")
                                     ))
-                                    .desired_width(240.0)
+                                    .desired_width(if tight { 150.0 } else { 240.0 })
                                     .margin(Margin::symmetric(10, 6)),
                             );
                         });
@@ -1031,8 +1035,8 @@ impl App {
     fn tree_panel(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("tree")
             .resizable(true)
-            .default_size(250.0)
-            .size_range(180.0..=480.0)
+            .default_size(200.0)
+            .size_range(150.0..=480.0)
             .frame(egui::Frame::new().fill(BG1).inner_margin(Margin::same(10)))
             .show(ui, |ui| {
                 ui.label(
@@ -1142,7 +1146,7 @@ impl App {
     fn info_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let l = self.lang;
-        egui::Panel::right("info").resizable(false).default_size(300.0).frame(egui::Frame::new().fill(BG1)).show(ui, |ui| {
+        egui::Panel::right("info").resizable(false).default_size(280.0).size_range(240.0..=280.0).frame(egui::Frame::new().fill(BG1)).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
               egui::Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
@@ -1438,19 +1442,30 @@ impl App {
                         }
                     };
                 let mut sort = self.sort;
-                TableBuilder::new(ui)
+                // Drop secondary columns when the list gets narrow.
+                let width = ui.available_width();
+                let show_type = width > 520.0;
+                let show_date = width > 640.0;
+                let mut tb = TableBuilder::new(ui)
                     .striped(true)
                     .resizable(false)
                     .sense(Sense::click())
                     .cell_layout(Layout::left_to_right(Align::Center))
-                    .column(Column::remainder().at_least(180.0).clip(true))
-                    .column(Column::initial(88.0).at_least(60.0).clip(true))
-                    .column(Column::initial(96.0).at_least(60.0).clip(true))
-                    .column(Column::initial(128.0).at_least(90.0).clip(true))
-                    .header(28.0, |mut h| {
-                        h.col(|ui| header(ui, &mut sort, SortBy::Name, tr!(l, "NAME", "NAME")));
-                        h.col(|ui| header(ui, &mut sort, SortBy::Size, tr!(l, "SIZE", "GRÖSSE")));
+                    .column(Column::remainder().at_least(140.0).clip(true))
+                    .column(Column::initial(88.0).at_least(60.0).clip(true));
+                if show_type {
+                    tb = tb.column(Column::initial(96.0).at_least(60.0).clip(true));
+                }
+                if show_date {
+                    tb = tb.column(Column::initial(128.0).at_least(90.0).clip(true));
+                }
+                tb.header(28.0, |mut h| {
+                    h.col(|ui| header(ui, &mut sort, SortBy::Name, tr!(l, "NAME", "NAME")));
+                    h.col(|ui| header(ui, &mut sort, SortBy::Size, tr!(l, "SIZE", "GRÖSSE")));
+                    if show_type {
                         h.col(|ui| header(ui, &mut sort, SortBy::Type, tr!(l, "TYPE", "TYP")));
+                    }
+                    if show_date {
                         h.col(|ui| {
                             header(
                                 ui,
@@ -1459,49 +1474,53 @@ impl App {
                                 tr!(l, "MODIFIED", "GEÄNDERT"),
                             )
                         });
-                    })
-                    .body(|body| {
-                        body.rows(30.0, rows.len(), |mut row| {
-                            let i = row.index();
-                            let id = rows[i];
-                            let n = p.node(id);
-                            row.set_selected(self.selection.contains(&id));
-                            row.col(|ui| {
-                                let (icon, color) = icon_for(n);
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(icon).size(17.0).color(color));
-                                let name = if searching {
-                                    p.path(id)
-                                } else {
-                                    n.name.clone()
-                                };
-                                ui.add(
-                                    egui::Label::new(RichText::new(name).color(TEXT))
-                                        .truncate()
-                                        .selectable(false),
+                    }
+                })
+                .body(|body| {
+                    body.rows(30.0, rows.len(), |mut row| {
+                        let i = row.index();
+                        let id = rows[i];
+                        let n = p.node(id);
+                        row.set_selected(self.selection.contains(&id));
+                        row.col(|ui| {
+                            let (icon, color) = icon_for(n);
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(icon).size(17.0).color(color));
+                            let name = if searching {
+                                p.path(id)
+                            } else {
+                                n.name.clone()
+                            };
+                            ui.add(
+                                egui::Label::new(RichText::new(name).color(TEXT))
+                                    .truncate()
+                                    .selectable(false),
+                            );
+                            if boot_nodes.contains(&id) {
+                                theme::chip(ui, "boot", GREEN);
+                            }
+                            if let Some(t) = &n.link_target {
+                                ui.label(
+                                    RichText::new(format!("{}  {t}", ic::ARROW_RIGHT))
+                                        .color(WEAK)
+                                        .size(12.0),
                                 );
-                                if boot_nodes.contains(&id) {
-                                    theme::chip(ui, "boot", GREEN);
-                                }
-                                if let Some(t) = &n.link_target {
-                                    ui.label(
-                                        RichText::new(format!("{}  {t}", ic::ARROW_RIGHT))
-                                            .color(WEAK)
-                                            .size(12.0),
-                                    );
-                                }
-                            });
-                            row.col(|ui| {
-                                let s = if n.is_dir() {
-                                    format!("{} {}", n.children.len(), tr!(l, "items", "Elemente"))
-                                } else {
-                                    human_size(n.size)
-                                };
-                                ui.label(RichText::new(s).color(WEAK).size(13.0));
-                            });
+                            }
+                        });
+                        row.col(|ui| {
+                            let s = if n.is_dir() {
+                                format!("{} {}", n.children.len(), tr!(l, "items", "Elemente"))
+                            } else {
+                                human_size(n.size)
+                            };
+                            ui.label(RichText::new(s).color(WEAK).size(13.0));
+                        });
+                        if show_type {
                             row.col(|ui| {
                                 ui.label(RichText::new(kind_label(l, n)).color(WEAK).size(13.0));
                             });
+                        }
+                        if show_date {
                             row.col(|ui| {
                                 ui.label(
                                     RichText::new(if n.mtime > 0 {
@@ -1513,88 +1532,85 @@ impl App {
                                     .size(13.0),
                                 );
                             });
-                            let r = row.response();
-                            if r.double_clicked() && n.is_dir() {
-                                open_dir = Some(id);
-                            } else if r.clicked() {
-                                clicked = Some((i, r.ctx.input(|i| i.modifiers)));
+                        }
+                        let r = row.response();
+                        if r.double_clicked() && n.is_dir() {
+                            open_dir = Some(id);
+                        } else if r.clicked() {
+                            clicked = Some((i, r.ctx.input(|i| i.modifiers)));
+                        }
+                        r.context_menu(|ui| {
+                            if n.is_dir()
+                                && ui
+                                    .button(format!(
+                                        "{}  {}",
+                                        ic::FOLDER_OPEN,
+                                        tr!(l, "Open", "Öffnen")
+                                    ))
+                                    .clicked()
+                            {
+                                ctx_action = Some((id, "open"));
                             }
-                            r.context_menu(|ui| {
-                                if n.is_dir()
-                                    && ui
-                                        .button(format!(
-                                            "{}  {}",
-                                            ic::FOLDER_OPEN,
-                                            tr!(l, "Open", "Öffnen")
-                                        ))
-                                        .clicked()
+                            if ui
+                                .button(format!(
+                                    "{}  {}",
+                                    ic::EXPORT,
+                                    tr!(l, "Extract…", "Extrahieren…")
+                                ))
+                                .clicked()
+                            {
+                                ctx_action = Some((id, "extract"));
+                            }
+                            if ui
+                                .button(format!(
+                                    "{}  {}",
+                                    ic::PENCIL_SIMPLE,
+                                    tr!(l, "Rename", "Umbenennen")
+                                ))
+                                .clicked()
+                            {
+                                ctx_action = Some((id, "rename"));
+                            }
+                            if ui
+                                .button(format!("{}  {}", ic::TRASH, tr!(l, "Delete", "Löschen")))
+                                .clicked()
+                            {
+                                ctx_action = Some((id, "delete"));
+                            }
+                            if n.kind == NodeKind::File {
+                                ui.separator();
+                                if ui
+                                    .button(format!(
+                                        "{}  {}",
+                                        ic::ROCKET_LAUNCH,
+                                        tr!(
+                                            l,
+                                            "Use as BIOS boot image",
+                                            "Als BIOS-Boot-Abbild verwenden"
+                                        )
+                                    ))
+                                    .clicked()
                                 {
-                                    ctx_action = Some((id, "open"));
+                                    ctx_action = Some((id, "bios"));
                                 }
                                 if ui
                                     .button(format!(
                                         "{}  {}",
-                                        ic::EXPORT,
-                                        tr!(l, "Extract…", "Extrahieren…")
+                                        ic::ROCKET_LAUNCH,
+                                        tr!(
+                                            l,
+                                            "Use as UEFI boot image",
+                                            "Als UEFI-Boot-Abbild verwenden"
+                                        )
                                     ))
                                     .clicked()
                                 {
-                                    ctx_action = Some((id, "extract"));
+                                    ctx_action = Some((id, "efi"));
                                 }
-                                if ui
-                                    .button(format!(
-                                        "{}  {}",
-                                        ic::PENCIL_SIMPLE,
-                                        tr!(l, "Rename", "Umbenennen")
-                                    ))
-                                    .clicked()
-                                {
-                                    ctx_action = Some((id, "rename"));
-                                }
-                                if ui
-                                    .button(format!(
-                                        "{}  {}",
-                                        ic::TRASH,
-                                        tr!(l, "Delete", "Löschen")
-                                    ))
-                                    .clicked()
-                                {
-                                    ctx_action = Some((id, "delete"));
-                                }
-                                if n.kind == NodeKind::File {
-                                    ui.separator();
-                                    if ui
-                                        .button(format!(
-                                            "{}  {}",
-                                            ic::ROCKET_LAUNCH,
-                                            tr!(
-                                                l,
-                                                "Use as BIOS boot image",
-                                                "Als BIOS-Boot-Abbild verwenden"
-                                            )
-                                        ))
-                                        .clicked()
-                                    {
-                                        ctx_action = Some((id, "bios"));
-                                    }
-                                    if ui
-                                        .button(format!(
-                                            "{}  {}",
-                                            ic::ROCKET_LAUNCH,
-                                            tr!(
-                                                l,
-                                                "Use as UEFI boot image",
-                                                "Als UEFI-Boot-Abbild verwenden"
-                                            )
-                                        ))
-                                        .clicked()
-                                    {
-                                        ctx_action = Some((id, "efi"));
-                                    }
-                                }
-                            });
+                            }
                         });
                     });
+                });
                 self.sort = sort;
             });
 

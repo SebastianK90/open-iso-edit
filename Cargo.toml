@@ -9,11 +9,24 @@ license = "MIT"
 rust-version = "1.88"
 
 [profile.release]
-opt-level = 3
+# Small binary: size-optimize everything (GUI, renderer) ...
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# ... except the hot paths: the engine and the hash/CRC crates.
+[profile.release.package.isocore]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.sha1]
+opt-level = 3
+[profile.release.package.md-5]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
 
 # Keep dev builds usable: optimize dependencies (hashing, egui) even in debug.
 [profile.dev.package."*"]
