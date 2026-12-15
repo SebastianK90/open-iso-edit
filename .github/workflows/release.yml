@@ -1,12 +1,13 @@
 name: Release
-# Push a tag like v0.1.0 (or run manually with a tag) to build and attach the binaries.
+# Push a tag like v0.1.0, or run it from the Actions tab with a new tag name:
+# it builds the selected branch and publishes a pre-release with the binaries.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build
+        description: Tag for the pre-release, e.g. v0.1.0-pre.1
         required: true
 
 permissions:
@@ -20,8 +21,6 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --workspace
       - shell: bash
@@ -40,8 +39,6 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --workspace
       - run: |
@@ -66,5 +63,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --title "$TAG" --notes ""
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "$TAG" --generate-notes
           gh release upload "$TAG" dist/* --clobber
