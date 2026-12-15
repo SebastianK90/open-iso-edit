@@ -1957,9 +1957,11 @@ impl App {
                             .desired_width(f32::INFINITY)
                             .margin(Margin::symmetric(8, 6)),
                     );
-                    te.request_focus();
+                    // Check Enter before re-focusing: request_focus would clear lost_focus.
                     if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         ok = true;
+                    } else {
+                        te.request_focus();
                     }
                     ui.add_space(12.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
