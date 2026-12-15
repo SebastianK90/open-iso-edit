@@ -1285,7 +1285,7 @@ impl App {
                             let mut row = |k: &str, v: String| {
                                 if !v.is_empty() {
                                     ui.label(RichText::new(k).color(WEAK).size(12.5));
-                                    ui.add(egui::Label::new(RichText::new(v).size(12.5)).truncate());
+                                    ui.add(egui::Label::new(RichText::new(v).size(12.5)).wrap());
                                     ui.end_row();
                                 }
                             };
