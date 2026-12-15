@@ -1,4 +1,4 @@
-use eframe::egui::{
+use egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, epaint,
 };
 
@@ -17,8 +17,47 @@ pub const RED: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
 pub const FOLDER: Color32 = Color32::from_rgb(0xF5, 0xC2, 0x5B);
 
 pub fn apply(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    // Embedded fonts are subsets (Latin/Greek/Cyrillic text, hex digits, the icons we
+    // use): ~100 KB instead of ~2 MB. Other scripts come from installed system fonts.
+    let mut fonts = egui::FontDefinitions::empty();
+    let mut add = |name: &str, bytes: &'static [u8], y: f32| {
+        let data = egui::FontData::from_static(bytes).tweak(egui::FontTweak {
+            y_offset_factor: y,
+            ..Default::default()
+        });
+        fonts
+            .font_data
+            .insert(name.into(), std::sync::Arc::new(data));
+    };
+    add(
+        "ubuntu",
+        include_bytes!("../assets/fonts/Ubuntu-Light.subset.ttf"),
+        0.0,
+    );
+    add(
+        "hack",
+        include_bytes!("../assets/fonts/Hack-Regular.subset.ttf"),
+        0.0,
+    );
+    add(
+        "icons",
+        include_bytes!("../assets/fonts/egui-icons.ttf"),
+        0.0,
+    );
+    add(
+        "phosphor",
+        include_bytes!("../assets/fonts/Phosphor.subset.ttf"),
+        0.1,
+    );
+    let fam = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    fonts.families.insert(
+        FontFamily::Proportional,
+        fam(&["ubuntu", "icons", "phosphor"]),
+    );
+    fonts.families.insert(
+        FontFamily::Monospace,
+        fam(&["hack", "ubuntu", "icons", "phosphor"]),
+    );
     add_system_fallbacks(&mut fonts);
     ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
@@ -141,14 +180,14 @@ pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
-    egui::Frame::new()
+    // A button is one atomic widget, so chips wrap cleanly in wrapped layouts.
+    let b = egui::Button::new(egui::RichText::new(text).size(12.0).color(color))
         .fill(color.gamma_multiply(0.16))
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.5)))
         .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(9, 3))
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).extend());
-        });
+        .min_size(egui::vec2(0.0, 22.0))
+        .wrap_mode(egui::TextWrapMode::Extend);
+    ui.add(b.sense(egui::Sense::hover()));
 }
 
 /// Window icon (64×64) matching the in-app logo.
