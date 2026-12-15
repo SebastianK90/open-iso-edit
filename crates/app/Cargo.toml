@@ -20,3 +20,6 @@ softbuffer = { version = "0.4", default-features = false }
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard", "wayland", "x11"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+
+[build-dependencies]
+embed-resource = "3"

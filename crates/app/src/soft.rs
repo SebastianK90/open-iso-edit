@@ -54,6 +54,8 @@ struct Win {
     state: egui_winit::State,
     info: ViewportInfo,
     init: bool,
+    /// Theme the title bar was last styled for.
+    light: Option<bool>,
 }
 
 struct Host<F> {
@@ -101,6 +103,7 @@ impl<F: FnMut(&mut egui::Ui)> ApplicationHandler<Instant> for Host<F> {
             state,
             info: ViewportInfo::default(),
             init: true,
+            light: None,
         });
     }
 
@@ -145,6 +148,11 @@ impl<F: FnMut(&mut egui::Ui)> Host<F> {
         let close = raw.viewport().close_requested();
 
         let mut out = self.ctx.run_ui(raw, &mut self.ui);
+        let light = self.ctx.theme() == egui::Theme::Light;
+        if w.light != Some(light) {
+            w.light = Some(light);
+            style_title_bar(&w.window, &self.ctx, light);
+        }
         w.state
             .handle_platform_output(&w.window, std::mem::take(&mut out.platform_output));
         self.painter.set(&out.textures_delta);
@@ -189,6 +197,24 @@ impl<F: FnMut(&mut egui::Ui)> Host<F> {
             self.next = Some(self.next.map_or(at, |n| n.min(at)));
         }
     }
+}
+
+/// Make the system title bar match the app: dark/light hint everywhere, and on
+/// Windows 11 the exact header colour.
+fn style_title_bar(window: &Window, ctx: &egui::Context, light: bool) {
+    use winit::window::Theme;
+    window.set_theme(Some(if light { Theme::Light } else { Theme::Dark }));
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::{Color, WindowExtWindows};
+        let v = &ctx.global_style().visuals;
+        let c = |c: Color32| Color::from_rgb(c.r(), c.g(), c.b());
+        window.set_title_background_color(Some(c(v.panel_fill)));
+        window.set_title_text_color(c(v.text_color()));
+        window.set_border_color(Some(c(v.widgets.noninteractive.bg_stroke.color)));
+    }
+    #[cfg(not(windows))]
+    let _ = ctx;
 }
 
 // ---------------------------------------------------------------------------

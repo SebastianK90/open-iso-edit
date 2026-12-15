@@ -34,13 +34,13 @@ impl Lang {
     }
     /// Saved choice, else the system language.
     pub fn load() -> Lang {
-        file()
+        config_file("lang")
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|s| Lang::from_code(s.trim()))
             .unwrap_or_else(Lang::detect)
     }
     pub fn save(self) {
-        if let Some(f) = file() {
+        if let Some(f) = config_file("lang") {
             let _ = std::fs::create_dir_all(f.parent().unwrap());
             let _ = std::fs::write(f, self.code());
         }
@@ -60,8 +60,8 @@ macro_rules! tr {
     };
 }
 
-/// `%APPDATA%\open-iso-edit\lang` or `$XDG_CONFIG_HOME/open-iso-edit/lang`.
-fn file() -> Option<std::path::PathBuf> {
+/// `%APPDATA%\open-iso-edit\<name>` or `$XDG_CONFIG_HOME/open-iso-edit/<name>`.
+pub fn config_file(name: &str) -> Option<std::path::PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(Into::into)
     } else {
@@ -71,5 +71,5 @@ fn file() -> Option<std::path::PathBuf> {
                 std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
             })
     };
-    base.map(|b: std::path::PathBuf| b.join("open-iso-edit").join("lang"))
+    base.map(|b: std::path::PathBuf| b.join("open-iso-edit").join(name))
 }

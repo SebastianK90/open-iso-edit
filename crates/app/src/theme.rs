@@ -1,20 +1,109 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, epaint,
 };
 
-pub const BG0: Color32 = Color32::from_rgb(0x0A, 0x0D, 0x14);
-pub const BG1: Color32 = Color32::from_rgb(0x10, 0x14, 0x1E);
-pub const BG2: Color32 = Color32::from_rgb(0x16, 0x1B, 0x27);
-pub const BG3: Color32 = Color32::from_rgb(0x1E, 0x24, 0x33);
-pub const BORDER: Color32 = Color32::from_rgb(0x27, 0x2E, 0x40);
-pub const TEXT: Color32 = Color32::from_rgb(0xE6, 0xE9, 0xF2);
-pub const WEAK: Color32 = Color32::from_rgb(0x8A, 0x93, 0xA8);
-pub const VIOLET: Color32 = Color32::from_rgb(0x8B, 0x5C, 0xF6);
-pub const CYAN: Color32 = Color32::from_rgb(0x22, 0xD3, 0xEE);
-pub const GREEN: Color32 = Color32::from_rgb(0x34, 0xD3, 0x99);
-pub const AMBER: Color32 = Color32::from_rgb(0xFB, 0xBF, 0x24);
-pub const RED: Color32 = Color32::from_rgb(0xF8, 0x71, 0x71);
-pub const FOLDER: Color32 = Color32::from_rgb(0xF5, 0xC2, 0x5B);
+/// Colours of the dark and the light theme. Accents are a bit darker in light mode
+/// so coloured text keeps its contrast on white.
+struct Pal {
+    bg0: Color32,
+    bg1: Color32,
+    bg2: Color32,
+    bg3: Color32,
+    border: Color32,
+    text: Color32,
+    weak: Color32,
+    hover: Color32,
+    active: Color32,
+    faint: Color32,
+    tree_text: Color32,
+    doc: Color32,
+    violet: Color32,
+    cyan: Color32,
+    green: Color32,
+    amber: Color32,
+    red: Color32,
+    folder: Color32,
+}
+
+const fn rgb(c: u32) -> Color32 {
+    Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+const DARK: Pal = Pal {
+    bg0: rgb(0x0A0D14),
+    bg1: rgb(0x10141E),
+    bg2: rgb(0x161B27),
+    bg3: rgb(0x1E2433),
+    border: rgb(0x272E40),
+    text: rgb(0xE6E9F2),
+    weak: rgb(0x8A93A8),
+    hover: rgb(0x2A3145),
+    active: rgb(0x333B52),
+    faint: rgb(0x131823),
+    tree_text: rgb(0xC5CBD8),
+    doc: rgb(0xA5B4FC),
+    violet: rgb(0x8B5CF6),
+    cyan: rgb(0x22D3EE),
+    green: rgb(0x34D399),
+    amber: rgb(0xFBBF24),
+    red: rgb(0xF87171),
+    folder: rgb(0xF5C25B),
+};
+
+const LIGHT: Pal = Pal {
+    bg0: rgb(0xEEF1F7),
+    bg1: rgb(0xF8F9FC),
+    bg2: rgb(0xFFFFFF),
+    bg3: rgb(0xE5E9F1),
+    border: rgb(0xD4DAE6),
+    text: rgb(0x1A1F2B),
+    weak: rgb(0x5D687C),
+    hover: rgb(0xDAE0EC),
+    active: rgb(0xCBD3E3),
+    faint: rgb(0xF2F4F8),
+    tree_text: rgb(0x2B3242),
+    doc: rgb(0x6366F1),
+    violet: rgb(0x7C3AED),
+    cyan: rgb(0x0891B2),
+    green: rgb(0x059669),
+    amber: rgb(0xD97706),
+    red: rgb(0xDC2626),
+    folder: rgb(0xE0A526),
+};
+
+static LIGHT_MODE: AtomicBool = AtomicBool::new(false);
+
+fn pal() -> &'static Pal {
+    if is_light() { &LIGHT } else { &DARK }
+}
+
+pub fn is_light() -> bool {
+    LIGHT_MODE.load(Ordering::Relaxed)
+}
+
+macro_rules! colors {
+    ($($name:ident),*) => {$(
+        #[inline]
+        pub fn $name() -> Color32 {
+            pal().$name
+        }
+    )*};
+}
+colors!(
+    bg0, bg1, bg2, bg3, border, text, weak, tree_text, doc, violet, cyan, green, amber, red, folder
+);
+
+/// Switch between light and dark, restyle egui and remember the choice.
+pub fn set_light(ctx: &egui::Context, light: bool) {
+    LIGHT_MODE.store(light, Ordering::Relaxed);
+    visuals(ctx);
+    if let Some(f) = crate::i18n::config_file("theme") {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, if light { "light" } else { "dark" });
+    }
+}
 
 pub fn apply(ctx: &egui::Context) {
     // Embedded fonts are subsets (Latin/Greek/Cyrillic text, hex digits, the icons we
@@ -60,55 +149,77 @@ pub fn apply(ctx: &egui::Context) {
     );
     add_system_fallbacks(&mut fonts);
     ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Dark);
+    let saved = crate::i18n::config_file("theme").and_then(|f| std::fs::read_to_string(f).ok());
+    LIGHT_MODE.store(
+        saved.as_deref().map(str::trim) == Some("light"),
+        Ordering::Relaxed,
+    );
+    visuals(ctx);
+    style(ctx);
+}
 
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = BG1;
-    v.window_fill = BG2;
-    v.extreme_bg_color = BG0;
-    v.faint_bg_color = Color32::from_rgb(0x13, 0x18, 0x23);
-    v.window_stroke = Stroke::new(1.0, BORDER);
+fn visuals(ctx: &egui::Context) {
+    let p = pal();
+    ctx.set_theme(if is_light() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    });
+    let mut v = if is_light() {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    v.panel_fill = bg1();
+    v.window_fill = bg2();
+    v.extreme_bg_color = bg0();
+    v.faint_bg_color = p.faint;
+    v.window_stroke = Stroke::new(1.0, border());
     v.window_corner_radius = CornerRadius::same(14);
     v.menu_corner_radius = CornerRadius::same(10);
     v.window_shadow = Shadow {
         offset: [0, 12],
         blur: 40,
         spread: 0,
-        color: Color32::from_black_alpha(160),
+        color: Color32::from_black_alpha(if is_light() { 40 } else { 160 }),
     };
     v.popup_shadow = Shadow {
         offset: [0, 6],
         blur: 20,
         spread: 0,
-        color: Color32::from_black_alpha(140),
+        color: Color32::from_black_alpha(if is_light() { 35 } else { 140 }),
     };
-    v.selection.bg_fill = VIOLET.gamma_multiply(0.45);
-    v.selection.stroke = Stroke::new(1.0, TEXT);
-    v.hyperlink_color = CYAN;
+    v.selection.bg_fill = violet().gamma_multiply(0.45);
+    v.selection.stroke = Stroke::new(1.0, text());
+    v.hyperlink_color = cyan();
     v.override_text_color = None;
     let r = CornerRadius::same(8);
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = BG2;
-    w.noninteractive.weak_bg_fill = BG2;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.noninteractive.bg_fill = bg2();
+    w.noninteractive.weak_bg_fill = bg2();
+    w.noninteractive.bg_stroke = Stroke::new(1.0, border());
+    w.noninteractive.fg_stroke = Stroke::new(1.0, text());
     w.noninteractive.corner_radius = r;
     for (s, fill) in [
-        (&mut w.inactive, BG3),
-        (&mut w.hovered, Color32::from_rgb(0x2A, 0x31, 0x45)),
-        (&mut w.active, Color32::from_rgb(0x33, 0x3B, 0x52)),
-        (&mut w.open, BG3),
+        (&mut w.inactive, bg3()),
+        (&mut w.hovered, p.hover),
+        (&mut w.active, p.active),
+        (&mut w.open, bg3()),
     ] {
         s.bg_fill = fill;
         s.weak_bg_fill = fill;
         s.corner_radius = r;
         s.bg_stroke = Stroke::NONE;
-        s.fg_stroke = Stroke::new(1.0, TEXT);
+        s.fg_stroke = Stroke::new(1.0, text());
         s.expansion = 0.0;
     }
-    w.hovered.bg_stroke = Stroke::new(1.0, VIOLET.gamma_multiply(0.6));
-    ctx.set_visuals(v);
+    w.hovered.bg_stroke = Stroke::new(1.0, violet().gamma_multiply(0.6));
+    // Both themes get the same palette; egui picks by the current theme.
+    ctx.set_visuals_of(egui::Theme::Dark, v.clone());
+    ctx.set_visuals_of(egui::Theme::Light, v);
+}
 
+fn style(ctx: &egui::Context) {
     ctx.all_styles_mut(|s| {
         s.text_styles = [
             (
@@ -151,25 +262,30 @@ pub fn gradient(painter: &egui::Painter, rect: egui::Rect, a: Color32, b: Color3
     painter.add(m);
 }
 
-/// The app logo: a stylised disc.
+/// The app logo, drawn from the same pixels as the window/exe icon.
 pub fn logo(painter: &egui::Painter, c: egui::Pos2, r: f32) {
-    painter.circle_filled(c, r, VIOLET);
-    painter.circle_filled(
-        c + egui::vec2(r * 0.18, -r * 0.18),
-        r * 0.78,
-        Color32::from_rgb(0x6D, 0x4A, 0xE8),
-    );
-    painter.circle_stroke(c, r * 0.62, Stroke::new(r * 0.12, CYAN));
-    painter.circle_filled(c, r * 0.26, BG1);
-    painter.circle_stroke(c, r * 0.26, Stroke::new(1.0, CYAN.gamma_multiply(0.7)));
+    let ctx = painter.ctx();
+    let id = egui::Id::unique("app-logo");
+    let tex = ctx
+        .data(|d| d.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let n = 256;
+            let img = egui::ColorImage::from_rgba_unmultiplied([n, n], &icon_rgba(n));
+            let t = ctx.load_texture("app-logo", img, egui::TextureOptions::LINEAR);
+            ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+            t
+        });
+    let rect = egui::Rect::from_center_size(c, egui::vec2(2.0 * r, 2.0 * r));
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    painter.image(tex.id(), rect, uv, Color32::WHITE);
 }
 
 pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     // Size from the outside so content can never widen the card.
     let w = ui.available_width() - 30.0;
     egui::Frame::new()
-        .fill(BG2)
-        .stroke(Stroke::new(1.0, BORDER))
+        .fill(bg2())
+        .stroke(Stroke::new(1.0, border()))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -190,38 +306,45 @@ pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) {
     ui.add(b.sense(egui::Sense::hover()));
 }
 
-/// Window icon (64×64) matching the in-app logo.
+/// Window icon, same artwork as the in-app logo and the exe icon.
 pub fn icon() -> egui::IconData {
-    let n = 64usize;
-    let mut rgba = vec![0u8; n * n * 4];
-    let c = n as f32 / 2.0;
-    for y in 0..n {
-        for x in 0..n {
-            let (dx, dy) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
-            let d = (dx * dx + dy * dy).sqrt() / c;
-            let px = &mut rgba[(y * n + x) * 4..][..4];
-            let col: Option<[u8; 3]> = if !(0.26..=0.97).contains(&d) {
-                None
-            } else if (0.55..0.69).contains(&d) {
-                Some([0x22, 0xD3, 0xEE])
-            } else {
-                let t = (dx - dy) / (2.0 * c) + 0.5;
-                Some([
-                    (0x8B as f32 * (1.0 - t * 0.3)) as u8,
-                    (0x5C as f32 * (1.0 - t * 0.3)) as u8,
-                    0xF6,
-                ])
-            };
-            if let Some([r, g, b]) = col {
-                px.copy_from_slice(&[r, g, b, 255]);
-            }
-        }
-    }
+    let n = 128;
     egui::IconData {
-        rgba,
+        rgba: icon_rgba(n),
         width: n as u32,
         height: n as u32,
     }
+}
+
+/// The app icon: a violet-to-cyan disc ring with a centre dot, nothing else.
+/// RGBA (straight alpha), `n`×`n`, 4×4 supersampled for smooth edges.
+pub fn icon_rgba(n: usize) -> Vec<u8> {
+    let (violet, cyan) = ([0x8Bu8, 0x5C, 0xF6], [0x22u8, 0xD3, 0xEE]);
+    let mut out = vec![0u8; n * n * 4];
+    let c = n as f32 / 2.0;
+    for y in 0..n {
+        for x in 0..n {
+            let mut cover = 0.0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let dx = x as f32 + (sx as f32 + 0.5) / 4.0 - c;
+                    let dy = y as f32 + (sy as f32 + 0.5) / 4.0 - c;
+                    let d = (dx * dx + dy * dy).sqrt() / c;
+                    if (0.58..=0.96).contains(&d) || d <= 0.24 {
+                        cover += 1.0 / 16.0;
+                    }
+                }
+            }
+            // Diagonal gradient: violet top-left, cyan bottom-right.
+            let t = ((x + y) as f32 / (2 * n) as f32).clamp(0.0, 1.0);
+            let px = &mut out[(y * n + x) * 4..][..4];
+            for i in 0..3 {
+                px[i] = (violet[i] as f32 * (1.0 - t) + cyan[i] as f32 * t) as u8;
+            }
+            px[3] = (cover * 255.0) as u8;
+        }
+    }
+    out
 }
 
 /// File names in images can be in any script: append an installed CJK font
