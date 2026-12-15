@@ -67,20 +67,6 @@ Linux: file dialogs use the XDG desktop portal (present on GNOME, KDE and most d
 Writing to USB needs permission to write the block device, e.g. run with `pkexec` or add your
 user to the `disk` group.
 
-### Command line
-
-The `oie` binary exposes the same engine for scripts:
-
-```bash
-cargo build --release -p isocore
-oie info  image.iso                # volume info, file systems, boot entries
-oie ls    image.iso                # list all files
-oie extract image.iso out/         # extract everything
-oie build folder/ out.iso "LABEL" [bios=isolinux/isolinux.bin] [efi=efi.img]
-oie rebuild in.iso out.iso
-oie hash  image.iso
-```
-
 ## Project layout
 
 ```
