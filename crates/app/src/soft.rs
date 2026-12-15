@@ -64,13 +64,16 @@ impl<F: FnMut(&mut egui::Ui)> ApplicationHandler<Instant> for Host<F> {
             return;
         }
         let mut builder = self.builder.clone();
-        // Open centred on the primary monitor; +40 accounts for title bar and taskbar.
+        // Open centred in the primary monitor's usable area. The position is the outer
+        // window, so add the frame: ~16 (Windows 11 resize borders) in width, and
+        // title bar + borders (~40) plus taskbar (~40) in height.
+        // shortcut: fixed frame estimates; query the work area (GetMonitorInfo) if it looks off.
         if let (Some(m), Some(size)) = (el.primary_monitor(), builder.inner_size) {
             let s = m.scale_factor() as f32;
             let (p, ms) = (m.position(), m.size());
             builder = builder.with_position([
-                (p.x as f32 + (ms.width as f32 - size.x * s) / 2.0).max(0.0) / s,
-                (p.y as f32 + (ms.height as f32 - (size.y + 40.0) * s) / 2.0).max(0.0) / s,
+                (p.x as f32 + (ms.width as f32 - (size.x + 16.0) * s) / 2.0).max(0.0) / s,
+                (p.y as f32 + (ms.height as f32 - (size.y + 80.0) * s) / 2.0).max(0.0) / s,
             ]);
         }
         let window = Rc::new(egui_winit::create_window(&self.ctx, el, &builder).expect("window"));
