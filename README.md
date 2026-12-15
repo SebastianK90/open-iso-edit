@@ -8,11 +8,6 @@ A fast, modern, open-source editor for CD/DVD/BD disc images, written in Rust.
 Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild it
 (bootable images stay bootable) and write it to a USB stick. Runs on Linux, Windows and macOS.
 
-**Deutsch:** Schneller, moderner Open-Source-Editor für Abbilder (ISO/UDF), geschrieben in Rust.
-ISO öffnen, durchsuchen, Dateien hinzufügen/entfernen, extrahieren, Prüfsummen prüfen,
-neu bauen (bootfähige Abbilder bleiben bootfähig) und auf einen USB-Stick schreiben.
-Die Oberfläche gibt es auf Deutsch und Englisch (oben rechts umschaltbar).
-
 ![Main window](docs/screenshots/main-en.png)
 
 ## Features
@@ -25,7 +20,7 @@ Die Oberfläche gibt es auf Deutsch und Englisch (oben rechts umschaltbar).
 | **Extract** | Selection, folders or the whole image; parallel, keeps timestamps, permissions and symlinks |
 | **Verify** | MD5, SHA-1, SHA-256 and CRC32 in a single pass; paste a published checksum to compare |
 | **USB** | Write an image raw to a removable drive with optional read-back verification (Linux) |
-| **UI** | Dark theme, folder tree, sortable file list, recursive search, progress with throughput and ETA, cancel anytime, English / Deutsch |
+| **UI** | Dark theme, folder tree, sortable file list, recursive search, progress with throughput and ETA, cancel anytime, English and German UI |
 
 Keyboard: `Ctrl+O` open · `Ctrl+N` new · `Ctrl+S` save ISO · `Ctrl+E` extract · `Del` delete · `F2` rename · `Backspace` up · `Ctrl+A` select all.
 
@@ -107,7 +102,7 @@ Images built by open-iso-edit boot isolinux in QEMU just like images made with x
 
 | | |
 |---|---|
-| ![German UI with context menu](docs/screenshots/main-de.png) | ![Checksums](docs/screenshots/checksums.png) |
+| ![Context menu](docs/screenshots/context-menu.png) | ![Checksums](docs/screenshots/checksums.png) |
 
 ## License
 
