@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=open-iso-edit
+Comment=Create, edit, extract and write ISO images
+Exec=open-iso-edit %f
+Icon=open-iso-edit
+Categories=Utility;Archiving;DiscBurning;
+MimeType=application/x-iso9660-image;application/x-cd-image;
+Terminal=false
+StartupWMClass=open-iso-edit
