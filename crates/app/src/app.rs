@@ -1,6 +1,6 @@
 use crate::i18n::Lang;
 use crate::theme::{
-    self, AMBER, BG0, BG1, BG2, BG3, BORDER, CYAN, FOLDER, GREEN, RED, TEXT, VIOLET, WEAK,
+    self, amber, bg0, bg1, bg2, bg3, border, cyan, folder, green, red, text, violet, weak,
 };
 use crate::tr;
 use egui::{
@@ -231,7 +231,7 @@ impl App {
                 p.dirty = true;
                 self.set_project(p, None);
             }
-            Err(e) => self.toast(e.to_string(), RED),
+            Err(e) => self.toast(e.to_string(), red()),
         }
     }
 
@@ -369,9 +369,9 @@ impl App {
                 "{n} {}",
                 tr!(self.lang, "item(s) added", "Element(e) hinzugefügt")
             );
-            self.toast(msg, GREEN);
+            self.toast(msg, green());
         } else {
-            self.toast(errs.join("\n"), RED);
+            self.toast(errs.join("\n"), red());
         }
     }
 
@@ -386,7 +386,7 @@ impl App {
                 "{n} {}",
                 tr!(self.lang, "item(s) removed", "Element(e) entfernt")
             );
-            self.toast(msg, AMBER);
+            self.toast(msg, amber());
         }
     }
 
@@ -409,7 +409,7 @@ impl App {
                     elapsed.as_secs_f32()
                 );
                 self.set_project(*p, Some(path));
-                self.toast(msg, GREEN);
+                self.toast(msg, green());
             }
             Done::Extracted(n, dest) => {
                 let msg = format!(
@@ -419,7 +419,7 @@ impl App {
                     dest.display(),
                     elapsed.as_secs_f32()
                 );
-                self.toast(msg, GREEN);
+                self.toast(msg, green());
             }
             Done::Hashed(h, f) => {
                 self.dialog = Dialog::Hash {
@@ -434,10 +434,10 @@ impl App {
                     "Image written to USB drive",
                     "Abbild auf USB-Laufwerk geschrieben"
                 ),
-                GREEN,
+                green(),
             ),
-            Done::Failed(e) => self.toast(e, RED),
-            Done::Cancelled => self.toast(tr!(l, "Cancelled", "Abgebrochen"), AMBER),
+            Done::Failed(e) => self.toast(e, red()),
+            Done::Cancelled => self.toast(tr!(l, "Cancelled", "Abgebrochen"), amber()),
         }
     }
 
@@ -515,8 +515,8 @@ fn kind_label(l: Lang, n: &isocore::Node) -> String {
 
 fn icon_for(n: &isocore::Node) -> (&'static str, Color32) {
     match n.kind {
-        NodeKind::Dir => (ic::FOLDER, FOLDER),
-        NodeKind::Symlink => (ic::LINK, CYAN),
+        NodeKind::Dir => (ic::FOLDER, folder()),
+        NodeKind::Symlink => (ic::LINK, cyan()),
         NodeKind::File => {
             let e = n
                 .name
@@ -524,14 +524,14 @@ fn icon_for(n: &isocore::Node) -> (&'static str, Color32) {
                 .map(|(_, e)| e.to_ascii_lowercase())
                 .unwrap_or_default();
             match e.as_str() {
-                "iso" | "img" | "udf" | "bin" | "efi" => (ic::DISC, VIOLET),
+                "iso" | "img" | "udf" | "bin" | "efi" => (ic::DISC, violet()),
                 "zip" | "gz" | "xz" | "zst" | "bz2" | "7z" | "tar" | "cab" | "wim" | "squashfs"
-                | "cpio" => (ic::FILE_ZIP, AMBER),
-                "exe" | "com" | "msi" | "sh" | "c32" => (ic::LIGHTNING, GREEN),
+                | "cpio" => (ic::FILE_ZIP, amber()),
+                "exe" | "com" | "msi" | "sh" | "c32" => (ic::LIGHTNING, green()),
                 "cfg" | "conf" | "txt" | "md" | "inf" | "ini" | "xml" | "json" => {
-                    (ic::FILE, Color32::from_rgb(0xA5, 0xB4, 0xFC))
+                    (ic::FILE, theme::doc())
                 }
-                _ => (ic::FILE, WEAK),
+                _ => (ic::FILE, weak()),
             }
         }
     }
@@ -599,11 +599,15 @@ impl App {
             self.tree_panel(ui);
             self.info_panel(ui);
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(BG0).inner_margin(Margin::same(14)))
+                .frame(
+                    egui::Frame::new()
+                        .fill(bg0())
+                        .inner_margin(Margin::same(14)),
+                )
                 .show(ui, |ui| self.files_view(ui));
         } else {
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(BG0))
+                .frame(egui::Frame::new().fill(bg0()))
                 .show(ui, |ui| self.welcome(ui));
         }
         self.dialogs(&ctx);
@@ -618,7 +622,7 @@ impl App {
             .exact_size(54.0)
             .frame(
                 egui::Frame::new()
-                    .fill(BG1)
+                    .fill(bg1())
                     .inner_margin(Margin::symmetric(16, 0)),
             )
             .show(ui, |ui| {
@@ -629,8 +633,8 @@ impl App {
                         full.left_bottom() - vec2(16.0, 2.0),
                         full.right_bottom() + vec2(16.0, 0.0),
                     ),
-                    VIOLET,
-                    CYAN,
+                    violet(),
+                    cyan(),
                 );
                 ui.horizontal_centered(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
@@ -640,25 +644,25 @@ impl App {
                         RichText::new("open-iso-edit")
                             .size(18.0)
                             .strong()
-                            .color(TEXT),
+                            .color(text()),
                     );
                     if let Some(f) = &self.file {
-                        ui.label(RichText::new("/").color(BORDER).size(18.0));
-                        ui.label(RichText::new(file_name(f)).color(WEAK).size(14.0));
+                        ui.label(RichText::new("/").color(border()).size(18.0));
+                        ui.label(RichText::new(file_name(f)).color(weak()).size(14.0));
                     } else if self.project.is_some() {
-                        ui.label(RichText::new("/").color(BORDER).size(18.0));
+                        ui.label(RichText::new("/").color(border()).size(18.0));
                         ui.label(
                             RichText::new(tr!(
                                 self.lang,
                                 "Untitled project",
                                 "Unbenanntes Projekt"
                             ))
-                            .color(WEAK)
+                            .color(weak())
                             .size(14.0),
                         );
                     }
                     if self.dirty() {
-                        theme::chip(ui, tr!(self.lang, "unsaved", "ungespeichert"), AMBER);
+                        theme::chip(ui, tr!(self.lang, "unsaved", "ungespeichert"), amber());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
@@ -672,12 +676,16 @@ impl App {
                             let sel = self.lang == l;
                             let b = egui::Button::new(
                                 RichText::new(code).size(12.0).strong().color(if sel {
-                                    TEXT
+                                    text()
                                 } else {
-                                    WEAK
+                                    weak()
                                 }),
                             )
-                            .fill(if sel { VIOLET.gamma_multiply(0.5) } else { BG2 })
+                            .fill(if sel {
+                                violet().gamma_multiply(0.5)
+                            } else {
+                                bg2()
+                            })
                             .corner_radius(CornerRadius::same(6))
                             .min_size(vec2(34.0, 24.0));
                             if ui.add(b).clicked() {
@@ -685,7 +693,20 @@ impl App {
                                 l.save();
                             }
                         }
-                        ui.label(RichText::new(ic::TRANSLATE).color(WEAK).size(16.0));
+                        ui.label(RichText::new(ic::TRANSLATE).color(weak()).size(16.0));
+                        ui.add_space(6.0);
+                        let (icon, tip) = if theme::is_light() {
+                            (ic::MOON, tr!(self.lang, "Dark mode", "Dunkler Modus"))
+                        } else {
+                            (ic::SUN, tr!(self.lang, "Light mode", "Heller Modus"))
+                        };
+                        if ui
+                            .add(egui::Button::new(RichText::new(icon).size(17.0)).frame(false))
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            theme::set_light(ui.ctx(), !theme::is_light());
+                        }
                     });
                 });
             });
@@ -737,9 +758,9 @@ impl App {
         egui::Panel::top("toolbar")
             .frame(
                 egui::Frame::new()
-                    .fill(BG1)
+                    .fill(bg1())
                     .inner_margin(Margin::symmetric(12, 8))
-                    .stroke(Stroke::new(1.0, BORDER)),
+                    .stroke(Stroke::new(1.0, border())),
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -751,7 +772,7 @@ impl App {
                     let sep = |ui: &mut egui::Ui| {
                         ui.add_space(4.0);
                         let (r, _) = ui.allocate_exact_size(vec2(1.0, 22.0), Sense::hover());
-                        ui.painter().rect_filled(r, 0.0, BORDER);
+                        ui.painter().rect_filled(r, 0.0, border());
                         ui.add_space(4.0);
                     };
                     ui.menu_button(
@@ -803,7 +824,7 @@ impl App {
                         .size(13.5)
                         .color(Color32::WHITE),
                     )
-                    .fill(VIOLET)
+                    .fill(violet())
                     .corner_radius(CornerRadius::same(8));
                     if ui
                         .add_enabled(has && idle, save)
@@ -940,9 +961,9 @@ impl App {
             .exact_size(34.0)
             .frame(
                 egui::Frame::new()
-                    .fill(BG1)
+                    .fill(bg1())
                     .inner_margin(Margin::symmetric(14, 0))
-                    .stroke(Stroke::new(1.0, BORDER)),
+                    .stroke(Stroke::new(1.0, border())),
             )
             .show(ui, |ui| {
                 let (stats, sel) = match &self.project {
@@ -971,7 +992,7 @@ impl App {
                 };
                 let text_w = |t: &str| {
                     ui.painter()
-                        .layout_no_wrap(t.into(), egui::FontId::proportional(12.5), WEAK)
+                        .layout_no_wrap(t.into(), egui::FontId::proportional(12.5), weak())
                         .size()
                         .x
                 };
@@ -983,7 +1004,7 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(job) = &self.job {
                         if ui
-                            .add(egui::Button::new(RichText::new(ic::X).color(RED)).frame(false))
+                            .add(egui::Button::new(RichText::new(ic::X).color(red())).frame(false))
                             .on_hover_text(tr!(l, "Cancel", "Abbrechen"))
                             .clicked()
                         {
@@ -1004,7 +1025,7 @@ impl App {
                                     eta / 60,
                                     eta % 60
                                 ))
-                                .color(WEAK)
+                                .color(weak())
                                 .size(12.5)
                                 .monospace(),
                             );
@@ -1020,11 +1041,11 @@ impl App {
                             ),
                             Sense::hover(),
                         );
-                        ui.painter().rect_filled(r, CornerRadius::same(4), BG3);
+                        ui.painter().rect_filled(r, CornerRadius::same(4), bg3());
                         if f > 0.0 {
                             let fr =
                                 egui::Rect::from_min_size(r.min, vec2(r.width() * f, r.height()));
-                            theme::gradient(&ui.painter().with_clip_rect(fr), r, VIOLET, CYAN);
+                            theme::gradient(&ui.painter().with_clip_rect(fr), r, violet(), cyan());
                         }
                         ui.label(
                             RichText::new(format!("{:.0}%", f * 100.0))
@@ -1046,16 +1067,16 @@ impl App {
                                 .on_hover_text(&job.label[(l == Lang::De) as usize]);
                             },
                         );
-                        ui.add(egui::Spinner::new().size(14.0).color(CYAN));
+                        ui.add(egui::Spinner::new().size(14.0).color(cyan()));
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.add(
-                            egui::Label::new(RichText::new(stats).color(WEAK).size(12.5))
+                            egui::Label::new(RichText::new(stats).color(weak()).size(12.5))
                                 .truncate(),
                         );
                         if let Some(sel) = sel {
                             ui.add(
-                                egui::Label::new(RichText::new(sel).color(CYAN).size(12.5))
+                                egui::Label::new(RichText::new(sel).color(cyan()).size(12.5))
                                     .truncate(),
                             );
                         }
@@ -1069,12 +1090,16 @@ impl App {
             .resizable(true)
             .default_size(200.0)
             .size_range(150.0..=480.0)
-            .frame(egui::Frame::new().fill(BG1).inner_margin(Margin::same(10)))
+            .frame(
+                egui::Frame::new()
+                    .fill(bg1())
+                    .inner_margin(Margin::same(10)),
+            )
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(tr!(self.lang, "FOLDERS", "ORDNER"))
                         .size(11.0)
-                        .color(WEAK)
+                        .color(weak())
                         .strong(),
                 );
                 ui.add_space(4.0);
@@ -1117,21 +1142,17 @@ impl App {
         } else {
             ic::FOLDER
         };
-        let color = if id == ROOT { VIOLET } else { FOLDER };
-        let text = RichText::new(format!("{icon}  ")).color(color);
+        let color = if id == ROOT { violet() } else { folder() };
+        let ico = RichText::new(format!("{icon}  ")).color(color);
         let mut job = egui::text::LayoutJob::default();
-        text.append_to(
+        ico.append_to(
             &mut job,
             ui.style(),
             egui::FontSelection::Default,
             Align::Center,
         );
         RichText::new(&label)
-            .color(if sel {
-                TEXT
-            } else {
-                Color32::from_rgb(0xC5, 0xCB, 0xD8)
-            })
+            .color(if sel { text() } else { theme::tree_text() })
             .append_to(
                 &mut job,
                 ui.style(),
@@ -1183,13 +1204,13 @@ impl App {
     fn info_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let l = self.lang;
-        egui::Panel::right("info").resizable(false).default_size(280.0).size_range(240.0..=280.0).frame(egui::Frame::new().fill(BG1)).show(ui, |ui| {
+        egui::Panel::right("info").resizable(false).default_size(280.0).size_range(240.0..=280.0).frame(egui::Frame::new().fill(bg1())).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
               egui::Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
                 let p = self.project.as_mut().unwrap();
                 theme::card(ui, |ui| {
-                    ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME")).size(11.0).color(WEAK).strong());
+                    ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME")).size(11.0).color(weak()).strong());
                     let r = ui.add(egui::TextEdit::singleline(&mut p.volume_label).desired_width(f32::INFINITY).font(egui::FontId::proportional(13.0)).margin(Margin::symmetric(8, 6)));
                     if r.changed() {
                         p.dirty = true;
@@ -1212,57 +1233,57 @@ impl App {
                     let (name, cap) = media.iter().copied().find(|(_, c)| est <= *c).unwrap_or(("BD 50 GB", 50_050_629_632));
                     let f = (est as f32 / cap as f32).min(1.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{} {name}", tr!(l, "Fits on", "Passt auf"))).size(12.0).color(WEAK));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(format!("{:.0}%", f * 100.0)).size(12.0).color(WEAK)));
+                        ui.label(RichText::new(format!("{} {name}", tr!(l, "Fits on", "Passt auf"))).size(12.0).color(weak()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(format!("{:.0}%", f * 100.0)).size(12.0).color(weak())));
                     });
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    ui.painter().rect_filled(r, CornerRadius::same(3), BG3);
-                    theme::gradient(&ui.painter().with_clip_rect(egui::Rect::from_min_size(r.min, vec2(r.width() * f, 6.0))), r, VIOLET, CYAN);
+                    ui.painter().rect_filled(r, CornerRadius::same(3), bg3());
+                    theme::gradient(&ui.painter().with_clip_rect(egui::Rect::from_min_size(r.min, vec2(r.width() * f, 6.0))), r, violet(), cyan());
                 });
                 ui.add_space(10.0);
                 theme::card(ui, |ui| {
-                    ui.label(RichText::new(tr!(l, "FILE SYSTEMS", "DATEISYSTEME")).size(11.0).color(WEAK).strong());
+                    ui.label(RichText::new(tr!(l, "FILE SYSTEMS", "DATEISYSTEME")).size(11.0).color(weak()).strong());
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
                         if p.info.filesystems.is_empty() {
                             for f in ["ISO 9660", "Joliet", "Rock Ridge"] {
-                                theme::chip(ui, f, CYAN);
+                                theme::chip(ui, f, cyan());
                             }
                         }
                         for f in &p.info.filesystems {
-                            let c = if f.starts_with("UDF") { VIOLET } else if f.contains("Torito") { GREEN } else { CYAN };
+                            let c = if f.starts_with("UDF") { violet() } else if f.contains("Torito") { green() } else { cyan() };
                             theme::chip(ui, f, c);
                         }
                         if p.info.hybrid {
-                            theme::chip(ui, tr!(l, "Hybrid (USB bootable)", "Hybrid (USB-bootfähig)"), AMBER);
+                            theme::chip(ui, tr!(l, "Hybrid (USB bootable)", "Hybrid (USB-bootfähig)"), amber());
                         }
                     });
                     if !p.info.filesystems.is_empty() {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} {}", tr!(l, "Showing tree from", "Angezeigter Baum:"), p.info.tree_source)).size(12.0).color(WEAK));
+                        ui.label(RichText::new(format!("{} {}", tr!(l, "Showing tree from", "Angezeigter Baum:"), p.info.tree_source)).size(12.0).color(weak()));
                     } else {
-                        ui.label(RichText::new(tr!(l, "Will be written as ISO 9660 + Joliet + Rock Ridge", "Wird als ISO 9660 + Joliet + Rock Ridge geschrieben")).size(12.0).color(WEAK));
+                        ui.label(RichText::new(tr!(l, "Will be written as ISO 9660 + Joliet + Rock Ridge", "Wird als ISO 9660 + Joliet + Rock Ridge geschrieben")).size(12.0).color(weak()));
                     }
                 });
                 ui.add_space(10.0);
                 theme::card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(tr!(l, "BOOT (EL TORITO)", "BOOT (EL TORITO)")).size(11.0).color(WEAK).strong());
+                        ui.label(RichText::new(tr!(l, "BOOT (EL TORITO)", "BOOT (EL TORITO)")).size(11.0).color(weak()).strong());
                     });
                     if p.boot.is_empty() {
-                        ui.label(RichText::new(tr!(l, "Not bootable. Right-click a boot image in the file list to add one.", "Nicht bootfähig. Rechtsklick auf ein Boot-Abbild in der Dateiliste, um es hinzuzufügen.")).size(12.5).color(WEAK));
+                        ui.label(RichText::new(tr!(l, "Not bootable. Right-click a boot image in the file list to add one.", "Nicht bootfähig. Rechtsklick auf ein Boot-Abbild in der Dateiliste, um es hinzuzufügen.")).size(12.5).color(weak()));
                     }
                     let mut remove = None;
                     for (i, b) in p.boot.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            theme::chip(ui, b.platform_name(), if b.platform == isocore::boot::PLATFORM_EFI { CYAN } else { GREEN });
+                            theme::chip(ui, b.platform_name(), if b.platform == isocore::boot::PLATFORM_EFI { cyan() } else { green() });
                             let what = match b.image {
                                 BootImage::Node(n) => p.path(n),
                                 BootImage::Blob(ref d) => format!("{} ({})", tr!(l, "hidden image", "verstecktes Abbild"), human_size(d.len() as u64)),
                             };
                             ui.add(egui::Label::new(RichText::new(what).size(12.5)).truncate()).on_hover_text(format!("{} · {} × 512 B{}", b.media_name(), b.sector_count, if b.boot_info_table { " · boot-info-table" } else { "" }));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.add(egui::Button::new(RichText::new(ic::X).color(WEAK)).frame(false)).clicked() {
+                                if ui.add(egui::Button::new(RichText::new(ic::X).color(weak())).frame(false)).clicked() {
                                     remove = Some(i);
                                 }
                             });
@@ -1274,17 +1295,17 @@ impl App {
                     }
                     if p.info.hybrid {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} {}", ic::WARNING, tr!(l, "The hybrid MBR is not kept when saving; use the original image for USB boot.", "Der Hybrid-MBR wird beim Speichern nicht übernommen; für USB-Boot das Originalabbild verwenden."))).size(12.0).color(AMBER));
+                        ui.label(RichText::new(format!("{} {}", ic::WARNING, tr!(l, "The hybrid MBR is not kept when saving; use the original image for USB boot.", "Der Hybrid-MBR wird beim Speichern nicht übernommen; für USB-Boot das Originalabbild verwenden."))).size(12.0).color(amber()));
                     }
                 });
                 if !p.info.volume_id.is_empty() || p.info.created.is_some() {
                     ui.add_space(10.0);
                     theme::card(ui, |ui| {
-                        ui.label(RichText::new(tr!(l, "DETAILS", "DETAILS")).size(11.0).color(WEAK).strong());
+                        ui.label(RichText::new(tr!(l, "DETAILS", "DETAILS")).size(11.0).color(weak()).strong());
                         egui::Grid::new("details").num_columns(2).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
                             let mut row = |k: &str, v: String| {
                                 if !v.is_empty() {
-                                    ui.label(RichText::new(k).color(WEAK).size(12.5));
+                                    ui.label(RichText::new(k).color(weak()).size(12.5));
                                     ui.add(egui::Label::new(RichText::new(v).size(12.5)).wrap());
                                     ui.end_row();
                                 }
@@ -1345,7 +1366,7 @@ impl App {
             if ui
                 .add_enabled(
                     up.is_some(),
-                    egui::Button::new(RichText::new(ic::ARROW_UP).size(15.0)).fill(BG2),
+                    egui::Button::new(RichText::new(ic::ARROW_UP).size(15.0)).fill(bg2()),
                 )
                 .on_hover_text(tr!(l, "Up (Backspace)", "Nach oben (Rücktaste)"))
                 .clicked()
@@ -1356,7 +1377,7 @@ impl App {
             let mut goto = None;
             for (i, a) in p.ancestors(self.cwd).into_iter().enumerate() {
                 if i > 0 {
-                    ui.label(RichText::new(ic::CARET_RIGHT).color(WEAK).size(12.0));
+                    ui.label(RichText::new(ic::CARET_RIGHT).color(weak()).size(12.0));
                 }
                 let name = if a == ROOT {
                     format!(
@@ -1376,7 +1397,7 @@ impl App {
                     .add(
                         egui::Button::new(
                             RichText::new(name)
-                                .color(if cur { TEXT } else { WEAK })
+                                .color(if cur { text() } else { weak() })
                                 .strong(),
                         )
                         .frame(false),
@@ -1405,7 +1426,7 @@ impl App {
                         ic::FOLDER_OPEN
                     })
                     .size(48.0)
-                    .color(BORDER),
+                    .color(border()),
                 );
                 ui.add_space(6.0);
                 ui.label(
@@ -1415,7 +1436,7 @@ impl App {
                         tr!(l, "This folder is empty", "Dieser Ordner ist leer")
                     })
                     .size(16.0)
-                    .color(WEAK),
+                    .color(weak()),
                 );
                 if !searching {
                     ui.label(
@@ -1424,7 +1445,7 @@ impl App {
                             "Drop files here or use “Add files”.",
                             "Dateien hierher ziehen oder „Dateien hinzufügen“ nutzen."
                         ))
-                        .color(WEAK),
+                        .color(weak()),
                     );
                 }
             });
@@ -1435,9 +1456,9 @@ impl App {
         let mut clicked: Option<(usize, Modifiers)> = None;
         let mut ctx_action: Option<(NodeId, &'static str)> = None;
         egui::Frame::new()
-            .fill(BG1)
+            .fill(bg1())
             .corner_radius(CornerRadius::same(12))
-            .stroke(Stroke::new(1.0, BORDER))
+            .stroke(Stroke::new(1.0, border()))
             .inner_margin(Margin::same(6))
             .show(ui, |ui| {
                 let p = self.project.as_ref().unwrap();
@@ -1464,7 +1485,7 @@ impl App {
                                 egui::Button::new(
                                     RichText::new(format!("{label} {arrow}"))
                                         .size(12.0)
-                                        .color(WEAK)
+                                        .color(weak())
                                         .strong(),
                                 )
                                 .frame(false),
@@ -1529,17 +1550,17 @@ impl App {
                                 n.name.clone()
                             };
                             ui.add(
-                                egui::Label::new(RichText::new(name).color(TEXT))
+                                egui::Label::new(RichText::new(name).color(text()))
                                     .truncate()
                                     .selectable(false),
                             );
                             if boot_nodes.contains(&id) {
-                                theme::chip(ui, "boot", GREEN);
+                                theme::chip(ui, "boot", green());
                             }
                             if let Some(t) = &n.link_target {
                                 ui.label(
                                     RichText::new(format!("{}  {t}", ic::ARROW_RIGHT))
-                                        .color(WEAK)
+                                        .color(weak())
                                         .size(12.0),
                                 );
                             }
@@ -1558,11 +1579,11 @@ impl App {
                             } else {
                                 human_size(n.size)
                             };
-                            ui.label(RichText::new(s).color(WEAK).size(13.0));
+                            ui.label(RichText::new(s).color(weak()).size(13.0));
                         });
                         if show_type {
                             row.col(|ui| {
-                                ui.label(RichText::new(kind_label(l, n)).color(WEAK).size(13.0));
+                                ui.label(RichText::new(kind_label(l, n)).color(weak()).size(13.0));
                             });
                         }
                         if show_date {
@@ -1573,7 +1594,7 @@ impl App {
                                     } else {
                                         String::new()
                                     })
-                                    .color(WEAK)
+                                    .color(weak())
                                     .size(13.0),
                                 );
                             });
@@ -1729,16 +1750,16 @@ impl App {
             ui.add_space((ui.available_height() * 0.16).max(20.0));
             let (r, _) = ui.allocate_exact_size(vec2(110.0, 110.0), Sense::hover());
             ui.painter()
-                .circle_filled(r.center(), 70.0, VIOLET.gamma_multiply(0.07));
+                .circle_filled(r.center(), 70.0, violet().gamma_multiply(0.07));
             ui.painter()
-                .circle_filled(r.center(), 56.0, VIOLET.gamma_multiply(0.08));
+                .circle_filled(r.center(), 56.0, violet().gamma_multiply(0.08));
             theme::logo(ui.painter(), r.center(), 44.0);
             ui.add_space(18.0);
             ui.label(
                 RichText::new("open-iso-edit")
                     .size(34.0)
                     .strong()
-                    .color(TEXT),
+                    .color(text()),
             );
             ui.label(
                 RichText::new(tr!(
@@ -1747,7 +1768,7 @@ impl App {
                     "Abbilder erstellen, bearbeiten, extrahieren und brennen. Schnell."
                 ))
                 .size(15.0)
-                .color(WEAK),
+                .color(weak()),
             );
             ui.add_space(28.0);
             let w = 640.0f32.min(ui.available_width() - 40.0);
@@ -1768,8 +1789,8 @@ impl App {
                         painter.rect(
                             rect,
                             CornerRadius::same(14),
-                            if hov { BG3 } else { BG2 },
-                            Stroke::new(1.0, if hov { accent } else { BORDER }),
+                            if hov { bg3() } else { bg2() },
+                            Stroke::new(1.0, if hov { accent } else { border() }),
                             egui::StrokeKind::Inside,
                         );
                         painter.text(
@@ -1784,14 +1805,14 @@ impl App {
                             egui::Align2::CENTER_CENTER,
                             title,
                             egui::FontId::proportional(14.5),
-                            TEXT,
+                            text(),
                         );
                         painter.text(
                             rect.center_top() + vec2(0.0, 93.0),
                             egui::Align2::CENTER_CENTER,
                             sub,
                             egui::FontId::proportional(11.5),
-                            WEAK,
+                            weak(),
                         );
                         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
@@ -1801,7 +1822,7 @@ impl App {
                         ic::FOLDER_OPEN,
                         tr!(l, "Open image", "Abbild öffnen"),
                         "ISO · UDF · IMG",
-                        VIOLET,
+                        violet(),
                     ) {
                         self.run_pending(Pending::Open(None), &ctx);
                     }
@@ -1810,7 +1831,7 @@ impl App {
                         ic::FOLDERS,
                         tr!(l, "From folder", "Aus Ordner"),
                         tr!(l, "build a new ISO", "neue ISO bauen"),
-                        CYAN,
+                        cyan(),
                     ) {
                         self.run_pending(Pending::NewFromFolder, &ctx);
                     }
@@ -1819,7 +1840,7 @@ impl App {
                         ic::FILE_PLUS,
                         tr!(l, "Empty project", "Leeres Projekt"),
                         tr!(l, "add files later", "Dateien später"),
-                        GREEN,
+                        green(),
                     ) {
                         self.run_pending(Pending::New, &ctx);
                     }
@@ -1828,7 +1849,7 @@ impl App {
                         ic::FINGERPRINT,
                         tr!(l, "Verify file", "Datei prüfen"),
                         "SHA-256 · MD5",
-                        AMBER,
+                        amber(),
                     ) {
                         self.hash(&ctx);
                     }
@@ -1845,7 +1866,7 @@ impl App {
                         "oder eine ISO-Datei einfach in dieses Fenster ziehen"
                     )
                 ))
-                .color(WEAK),
+                .color(weak()),
             );
         });
     }
@@ -1864,7 +1885,7 @@ impl App {
         painter.rect_stroke(
             inner,
             CornerRadius::same(20),
-            Stroke::new(2.0, CYAN),
+            Stroke::new(2.0, cyan()),
             egui::StrokeKind::Inside,
         );
         painter.text(
@@ -1872,7 +1893,7 @@ impl App {
             egui::Align2::CENTER_CENTER,
             ic::DOWNLOAD_SIMPLE,
             egui::FontId::proportional(48.0),
-            CYAN,
+            cyan(),
         );
         let msg = if self.project.is_some() {
             tr!(
@@ -1888,7 +1909,7 @@ impl App {
             egui::Align2::CENTER_CENTER,
             msg,
             egui::FontId::proportional(18.0),
-            TEXT,
+            text(),
         );
     }
 
@@ -1905,22 +1926,24 @@ impl App {
             .show(ctx, |ui| {
                 for t in &self.toasts {
                     egui::Frame::new()
-                        .fill(BG2)
+                        .fill(bg2())
                         .stroke(Stroke::new(1.0, t.color.gamma_multiply(0.6)))
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_max_width(420.0);
                             ui.horizontal(|ui| {
-                                let icon = if t.color == RED {
+                                let icon = if t.color == red() {
                                     ic::WARNING
-                                } else if t.color == GREEN {
+                                } else if t.color == green() {
                                     ic::CHECK_CIRCLE
                                 } else {
                                     ic::INFO
                                 };
                                 ui.label(RichText::new(icon).color(t.color).size(18.0));
-                                ui.add(egui::Label::new(RichText::new(&t.text).color(TEXT)).wrap());
+                                ui.add(
+                                    egui::Label::new(RichText::new(&t.text).color(text())).wrap(),
+                                );
                             });
                         });
                     ui.add_space(6.0);
@@ -1970,7 +1993,7 @@ impl App {
                                 egui::Button::new(
                                     RichText::new(tr!(l, "OK", "OK")).color(Color32::WHITE),
                                 )
-                                .fill(VIOLET),
+                                .fill(violet()),
                             )
                             .clicked()
                         {
@@ -1997,7 +2020,7 @@ impl App {
                             let m = e.to_string();
                             self.toasts.push(Toast {
                                 text: m,
-                                color: RED,
+                                color: red(),
                                 at: Instant::now(),
                             });
                         }
@@ -2012,10 +2035,10 @@ impl App {
                 let r = egui::Modal::new(egui::Id::unique("hash")).show(ctx, |ui| {
                     ui.set_width(620.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(ic::FINGERPRINT).size(22.0).color(CYAN));
+                        ui.label(RichText::new(ic::FINGERPRINT).size(22.0).color(cyan()));
                         ui.heading(tr!(l, "Checksums", "Prüfsummen"));
                     });
-                    ui.label(RichText::new(file.display().to_string()).color(WEAK));
+                    ui.label(RichText::new(file.display().to_string()).color(weak()));
                     ui.add_space(10.0);
                     egui::Grid::new("hashes")
                         .num_columns(3)
@@ -2027,8 +2050,8 @@ impl App {
                                 ("MD5", &hashes.md5),
                                 ("CRC32", &hashes.crc32),
                             ] {
-                                ui.label(RichText::new(k).color(WEAK).strong());
-                                ui.label(RichText::new(v.as_str()).monospace().color(TEXT));
+                                ui.label(RichText::new(k).color(weak()).strong());
+                                ui.label(RichText::new(v.as_str()).monospace().color(text()));
                                 if ui
                                     .add(egui::Button::new(ic::COPY).frame(false))
                                     .on_hover_text(tr!(l, "Copy", "Kopieren"))
@@ -2059,7 +2082,7 @@ impl App {
                                     ic::SEAL_CHECK,
                                     tr!(l, "Match:", "Stimmt überein:")
                                 ))
-                                .color(GREEN)
+                                .color(green())
                                 .strong(),
                             ),
                             None => ui.label(
@@ -2068,7 +2091,7 @@ impl App {
                                     ic::WARNING,
                                     tr!(l, "No match", "Keine Übereinstimmung")
                                 ))
-                                .color(RED)
+                                .color(red())
                                 .strong(),
                             ),
                         };
@@ -2092,14 +2115,14 @@ impl App {
                 let r = egui::Modal::new(egui::Id::unique("usb")).show(ctx, |ui| {
                     ui.set_width(560.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(ic::USB).size(22.0).color(CYAN));
+                        ui.label(RichText::new(ic::USB).size(22.0).color(cyan()));
                         ui.heading(tr!(
                             l,
                             "Write image to USB drive",
                             "Abbild auf USB-Laufwerk schreiben"
                         ));
                     });
-                    ui.label(RichText::new(image.display().to_string()).color(WEAK));
+                    ui.label(RichText::new(image.display().to_string()).color(weak()));
                     ui.add_space(10.0);
                     if devices.is_empty() {
                         ui.label(
@@ -2108,7 +2131,7 @@ impl App {
                                 "No removable drives found. Plug one in and refresh.",
                                 "Keine Wechseldatenträger gefunden. Einstecken und aktualisieren."
                             ))
-                            .color(WEAK),
+                            .color(weak()),
                         );
                     }
                     for (i, d) in devices.iter().enumerate() {
@@ -2137,7 +2160,7 @@ impl App {
                                     d.mounts.join(", ")
                                 ))
                                 .size(12.0)
-                                .color(AMBER),
+                                .color(amber()),
                             );
                         }
                     }
@@ -2162,7 +2185,7 @@ impl App {
                     });
                     ui.add_space(8.0);
                     egui::Frame::new()
-                        .fill(RED.gamma_multiply(0.1))
+                        .fill(red().gamma_multiply(0.1))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
@@ -2176,7 +2199,7 @@ impl App {
                                         "Alle Daten auf dem gewählten Laufwerk werden gelöscht."
                                     )
                                 ))
-                                .color(RED),
+                                .color(red()),
                             );
                         });
                     ui.add_space(10.0);
@@ -2194,7 +2217,7 @@ impl App {
                             .add_enabled(
                                 sel.is_some(),
                                 egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                                    .fill(if *armed { RED } else { VIOLET }),
+                                    .fill(if *armed { red() } else { violet() }),
                             )
                             .clicked()
                         {
@@ -2228,7 +2251,7 @@ impl App {
                             "Your changes to this image have not been saved yet.",
                             "Deine Änderungen an diesem Abbild sind noch nicht gespeichert."
                         ))
-                        .color(WEAK),
+                        .color(weak()),
                     );
                     ui.add_space(14.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2238,7 +2261,7 @@ impl App {
                                     RichText::new(tr!(l, "Discard", "Verwerfen"))
                                         .color(Color32::WHITE),
                                 )
-                                .fill(RED),
+                                .fill(red()),
                             )
                             .clicked()
                         {
@@ -2275,7 +2298,7 @@ impl App {
                                 tr!(l, "Version", "Version"),
                                 env!("CARGO_PKG_VERSION")
                             ))
-                            .color(WEAK),
+                            .color(weak()),
                         );
                         ui.add_space(8.0);
                         ui.label(tr!(
@@ -2285,13 +2308,13 @@ impl App {
                         ));
                         ui.label(
                             RichText::new("ISO 9660 · Joliet · Rock Ridge · UDF · El Torito")
-                                .color(CYAN)
+                                .color(cyan())
                                 .size(12.5),
                         );
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(tr!(l, "Licensed under the MIT license", "Lizenz: MIT"))
-                                .color(WEAK)
+                                .color(weak())
                                 .size(12.0),
                         );
                         ui.add_space(10.0);
@@ -2330,7 +2353,7 @@ impl App {
 fn stat(ui: &mut egui::Ui, icon: &str, label: &str, value: &str) {
     let w = ui.available_width() - 20.0;
     egui::Frame::new()
-        .fill(BG0.gamma_multiply(0.6))
+        .fill(bg0().gamma_multiply(0.6))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
@@ -2338,8 +2361,8 @@ fn stat(ui: &mut egui::Ui, icon: &str, label: &str, value: &str) {
             ui.label(
                 RichText::new(format!("{icon}  {label}"))
                     .size(11.5)
-                    .color(WEAK),
+                    .color(weak()),
             );
-            ui.label(RichText::new(value).size(17.0).strong().color(TEXT));
+            ui.label(RichText::new(value).size(17.0).strong().color(text()));
         });
 }
