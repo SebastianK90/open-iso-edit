@@ -22,7 +22,14 @@ pub fn run(
     builder: ViewportBuilder,
     ui: impl FnMut(&mut egui::Ui) + 'static,
 ) -> Result<(), winit::error::EventLoopError> {
-    let event_loop = EventLoop::<Instant>::with_user_event().build()?;
+    let mut el = EventLoop::<Instant>::with_user_event();
+    // winit has no file drag & drop on Wayland, so prefer X11 (XWayland) when it is there.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        el.with_x11();
+    }
+    let event_loop = el.build()?;
     let proxy = Mutex::new(event_loop.create_proxy());
     ctx.set_request_repaint_callback(move |info| {
         let _ = proxy
