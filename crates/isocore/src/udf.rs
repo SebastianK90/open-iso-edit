@@ -2,7 +2,9 @@
 
 use crate::copy::read_exact_at;
 use crate::error::fmt;
-use crate::project::{Extent, Node, NodeId, NodeKind, Project, ROOT, SPARSE, Source, dir_node, file_node};
+use crate::project::{
+    Extent, Node, NodeId, NodeKind, Project, ROOT, SPARSE, Source, dir_node, file_node,
+};
 use crate::{Result, SECTOR, le16, le32, le64, time};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -17,13 +19,21 @@ struct LongAd {
     part: u16,
 }
 fn long_ad(b: &[u8], o: usize) -> LongAd {
-    LongAd { len: le32(b, o), lbn: le32(b, o + 4), part: le16(b, o + 8) }
+    LongAd {
+        len: le32(b, o),
+        lbn: le32(b, o + 4),
+        part: le16(b, o + 8),
+    }
 }
 
 enum PartMap {
-    Physical { start: u64 },
+    Physical {
+        start: u64,
+    },
     /// Metadata partition: block -> physical via the metadata file's extents (in blocks).
-    Meta { runs: Vec<(u64, u64)> },
+    Meta {
+        runs: Vec<(u64, u64)>,
+    },
 }
 
 struct Udf<'a> {
@@ -75,7 +85,10 @@ impl Udf<'_> {
                 Ok(())
             }
             _ => {
-                out.push(Extent { pos: self.resolve(part, lbn)?, len });
+                out.push(Extent {
+                    pos: self.resolve(part, lbn)?,
+                    len,
+                });
                 Ok(())
             }
         }
@@ -107,7 +120,15 @@ fn timestamp(b: &[u8]) -> i64 {
     if y == 0 {
         return 0;
     }
-    time::unix(y, b[4].max(1) as u32, b[5].max(1) as u32, b[6] as u32, b[7] as u32, b[8] as u32, 0) - tz as i64 * 60
+    time::unix(
+        y,
+        b[4].max(1) as u32,
+        b[5].max(1) as u32,
+        b[6] as u32,
+        b[7] as u32,
+        b[8] as u32,
+        0,
+    ) - tz as i64 * 60
 }
 
 fn perms(p: u32) -> u32 {
@@ -118,8 +139,20 @@ fn read_fe(u: &Udf, icb: LongAd) -> Result<Fe> {
     let b = u.block(icb.part, icb.lbn)?;
     let tag = le16(&b, 0);
     let (size, mtime, l_ea, l_ad, base) = match tag {
-        261 => (le64(&b, 56), timestamp(&b[84..96]), le32(&b, 168), le32(&b, 172), 176usize),
-        266 => (le64(&b, 56), timestamp(&b[92..104]), le32(&b, 208), le32(&b, 212), 216usize),
+        261 => (
+            le64(&b, 56),
+            timestamp(&b[84..96]),
+            le32(&b, 168),
+            le32(&b, 172),
+            176usize,
+        ),
+        266 => (
+            le64(&b, 56),
+            timestamp(&b[92..104]),
+            le32(&b, 208),
+            le32(&b, 212),
+            216usize,
+        ),
         _ => return Err(fmt(format!("UDF: expected file entry, found tag {tag}"))),
     };
     let ftype = b[16 + 11];
@@ -135,12 +168,29 @@ fn read_fe(u: &Udf, icb: LongAd) -> Result<Fe> {
             parse_ads(u, ads, t, icb.part, &mut ext, 0)?;
             FeData::Extents(ext)
         }
-        _ => return Err(fmt("UDF: extended allocation descriptors are not supported")),
+        _ => {
+            return Err(fmt(
+                "UDF: extended allocation descriptors are not supported",
+            ));
+        }
     };
-    Ok(Fe { ftype, size, mtime, mode, data })
+    Ok(Fe {
+        ftype,
+        size,
+        mtime,
+        mode,
+        data,
+    })
 }
 
-fn parse_ads(u: &Udf, ads: &[u8], kind: u16, part: u16, out: &mut Vec<Extent>, depth: u32) -> Result<()> {
+fn parse_ads(
+    u: &Udf,
+    ads: &[u8],
+    kind: u16,
+    part: u16,
+    out: &mut Vec<Extent>,
+    depth: u32,
+) -> Result<()> {
     let step = if kind == 0 { 8 } else { 16 };
     let mut o = 0;
     while o + step <= ads.len() {
@@ -150,7 +200,11 @@ fn parse_ads(u: &Udf, ads: &[u8], kind: u16, part: u16, out: &mut Vec<Extent>, d
         if len == 0 {
             break;
         }
-        let (lbn, p) = if kind == 0 { (le32(ads, o + 4), part) } else { (le32(ads, o + 4), le16(ads, o + 8)) };
+        let (lbn, p) = if kind == 0 {
+            (le32(ads, o + 4), part)
+        } else {
+            (le32(ads, o + 4), le16(ads, o + 8))
+        };
         match typ {
             0 => u.resolve_run(p, lbn as u64, len, out)?,
             3 if depth < 64 => {
@@ -194,7 +248,10 @@ fn dchars(b: &[u8]) -> String {
             Err(_) => b[1..].iter().map(|&c| c as char).collect(),
         },
         Some(16) | Some(255) => {
-            let u: Vec<u16> = b[1..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            let u: Vec<u16> = b[1..]
+                .chunks_exact(2)
+                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .collect();
             String::from_utf16_lossy(&u)
         }
         _ => String::new(),
@@ -203,7 +260,11 @@ fn dchars(b: &[u8]) -> String {
 
 fn dstring(b: &[u8]) -> String {
     let n = *b.last().unwrap_or(&0) as usize;
-    if n == 0 || n > b.len() { String::new() } else { dchars(&b[..n]) }
+    if n == 0 || n > b.len() {
+        String::new()
+    } else {
+        dchars(&b[..n])
+    }
 }
 
 fn symlink_target(d: &[u8]) -> String {
@@ -224,7 +285,11 @@ fn symlink_target(d: &[u8]) -> String {
         }
         o += 4 + l;
     }
-    if parts.len() == 1 && parts[0].is_empty() { "/".into() } else { parts.join("/") }
+    if parts.len() == 1 && parts[0].is_empty() {
+        "/".into()
+    } else {
+        parts.join("/")
+    }
 }
 
 /// Load the UDF tree into `p`. Returns the UDF revision, e.g. "2.01".
@@ -270,14 +335,18 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
         let m = &lvd[o..(o + l).min(lvd.len())];
         if t == 1 {
             let pn = le16(m, 4);
-            maps.push(PartMap::Physical { start: *parts.get(&pn).ok_or_else(|| fmt("UDF partition missing"))? });
+            maps.push(PartMap::Physical {
+                start: *parts.get(&pn).ok_or_else(|| fmt("UDF partition missing"))?,
+            });
         } else if t == 2 && m.len() >= 44 && m[5..].starts_with(b"*UDF Metadata Partition") {
             let pn = le16(m, 38);
             meta_pending.push((i, pn, le32(m, 40)));
             maps.push(PartMap::Physical { start: 0 }); // placeholder
         } else if t == 2 && m.len() >= 40 && m[5..].starts_with(b"*UDF Sparable Partition") {
             let pn = le16(m, 38);
-            maps.push(PartMap::Physical { start: *parts.get(&pn).ok_or_else(|| fmt("UDF partition missing"))? });
+            maps.push(PartMap::Physical {
+                start: *parts.get(&pn).ok_or_else(|| fmt("UDF partition missing"))?,
+            });
         } else {
             return Err(fmt("unsupported UDF partition type (virtual/VAT)"));
         }
@@ -285,10 +354,26 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
     }
     for (idx, pn, loc) in meta_pending {
         let start = *parts.get(&pn).ok_or_else(|| fmt("UDF partition missing"))?;
-        let tmp = Udf { f, maps: vec![PartMap::Physical { start }] };
-        let fe = read_fe(&tmp, LongAd { len: 0, lbn: loc, part: 0 })?;
-        let FeData::Extents(ext) = fe.data else { return Err(fmt("UDF metadata file is embedded")) };
-        let runs = ext.iter().filter(|e| e.pos != SPARSE).map(|e| (e.pos / BS, e.len.div_ceil(BS))).collect();
+        let tmp = Udf {
+            f,
+            maps: vec![PartMap::Physical { start }],
+        };
+        let fe = read_fe(
+            &tmp,
+            LongAd {
+                len: 0,
+                lbn: loc,
+                part: 0,
+            },
+        )?;
+        let FeData::Extents(ext) = fe.data else {
+            return Err(fmt("UDF metadata file is embedded"));
+        };
+        let runs = ext
+            .iter()
+            .filter(|e| e.pos != SPARSE)
+            .map(|e| (e.pos / BS, e.len.div_ceil(BS)))
+            .collect();
         maps[idx] = PartMap::Meta { runs };
     }
     let u = Udf { f, maps };
@@ -324,22 +409,33 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
             if chars & 0x0C != 0 || name.is_empty() {
                 continue; // parent or deleted
             }
-            let Ok(child) = read_fe(&u, icb) else { continue };
+            let Ok(child) = read_fe(&u, icb) else {
+                continue;
+            };
             match child.ftype {
                 4 => {
                     if seen.insert((icb.part, icb.lbn)) {
-                        let id = p.push(dir, Node { mode: Some(0o40000 | child.mode), ..dir_node(&name, child.mtime) });
+                        let id = p.push(
+                            dir,
+                            Node {
+                                mode: Some(0o40000 | child.mode),
+                                ..dir_node(&name, child.mtime)
+                            },
+                        );
                         stack.push((id, child));
                     }
                 }
                 12 => {
                     let t = symlink_target(&read_all(&u, &child)?);
-                    p.push(dir, Node {
-                        kind: NodeKind::Symlink,
-                        link_target: Some(t),
-                        mode: Some(0o120000 | child.mode),
-                        ..file_node(&name, 0, child.mtime, Source::None)
-                    });
+                    p.push(
+                        dir,
+                        Node {
+                            kind: NodeKind::Symlink,
+                            link_target: Some(t),
+                            mode: Some(0o120000 | child.mode),
+                            ..file_node(&name, 0, child.mtime, Source::None)
+                        },
+                    );
                 }
                 _ => {
                     let src = match child.data {
@@ -350,7 +446,13 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
                         Source::Image(e) => e.first().map(|x| x.pos),
                         _ => None,
                     };
-                    let id = p.push(dir, Node { mode: Some(0o100000 | child.mode), ..file_node(&name, child.size, child.mtime, src) });
+                    let id = p.push(
+                        dir,
+                        Node {
+                            mode: Some(0o100000 | child.mode),
+                            ..file_node(&name, child.size, child.mtime, src)
+                        },
+                    );
                     if let Some(pos) = first {
                         lba_map.entry(pos).or_insert(id);
                     }

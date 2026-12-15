@@ -45,7 +45,14 @@ pub fn write_all_at(f: &File, mut buf: &[u8], mut off: u64) -> io::Result<()> {
 
 /// Copy `len` bytes from `src@src_off` to `dst@dst_off`. Returns bytes copied
 /// (less than `len` only if the source ended early).
-pub fn copy_range(src: &File, src_off: u64, dst: &mut File, dst_off: u64, len: u64, pr: &Progress) -> Result<u64> {
+pub fn copy_range(
+    src: &File,
+    src_off: u64,
+    dst: &mut File,
+    dst_off: u64,
+    len: u64,
+    pr: &Progress,
+) -> Result<u64> {
     let mut s = src;
     s.seek(SeekFrom::Start(src_off))?;
     dst.seek(SeekFrom::Start(dst_off))?;
@@ -71,11 +78,17 @@ pub struct Handles {
 
 impl Handles {
     pub fn new(image_path: Option<&std::path::Path>) -> Self {
-        Handles { image_path: image_path.map(Into::into), image: None }
+        Handles {
+            image_path: image_path.map(Into::into),
+            image: None,
+        }
     }
     fn image(&mut self) -> Result<&File> {
         if self.image.is_none() {
-            let p = self.image_path.as_ref().ok_or_else(|| Error::Invalid("no backing image".into()))?;
+            let p = self
+                .image_path
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("no backing image".into()))?;
             self.image = Some(File::open(p)?);
         }
         Ok(self.image.as_ref().unwrap())
@@ -83,7 +96,14 @@ impl Handles {
 
     /// Write the bytes of `src` (`size` bytes) to `dst` at `at`. `dst` must
     /// already be zero-filled/extended (sparse regions are skipped).
-    pub fn write_source(&mut self, src: &Source, size: u64, dst: &mut File, at: u64, pr: &Progress) -> Result<()> {
+    pub fn write_source(
+        &mut self,
+        src: &Source,
+        size: u64,
+        dst: &mut File,
+        at: u64,
+        pr: &Progress,
+    ) -> Result<()> {
         match src {
             Source::None => {}
             Source::Bytes(b) => {
@@ -111,7 +131,10 @@ impl Handles {
                 }
             }
             Source::Local(p) => {
-                let f = File::open(p).map_err(|e| Error::IoPath { path: p.clone(), source: e })?;
+                let f = File::open(p).map_err(|e| Error::IoPath {
+                    path: p.clone(),
+                    source: e,
+                })?;
                 // A file that shrank since it was added leaves zeros; one that grew is cut.
                 let n = copy_range(&f, 0, dst, at, size, pr)?;
                 pr.add(size - n);
@@ -126,7 +149,9 @@ pub fn read_source(h: &mut Handles, src: &Source, size: u64) -> Result<Vec<u8>> 
     let mut v = vec![0u8; size as usize];
     match src {
         Source::None => {}
-        Source::Bytes(b) => v[..b.len().min(size as usize)].copy_from_slice(&b[..b.len().min(size as usize)]),
+        Source::Bytes(b) => {
+            v[..b.len().min(size as usize)].copy_from_slice(&b[..b.len().min(size as usize)])
+        }
         Source::Local(p) => {
             let mut f = File::open(p)?;
             let mut n = 0;

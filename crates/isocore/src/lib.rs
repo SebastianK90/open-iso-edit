@@ -42,7 +42,11 @@ impl Progress {
     }
     pub fn fraction(&self) -> f32 {
         let t = self.total.load(Ordering::Relaxed);
-        if t == 0 { 0.0 } else { (self.done.load(Ordering::Relaxed) as f64 / t as f64).min(1.0) as f32 }
+        if t == 0 {
+            0.0
+        } else {
+            (self.done.load(Ordering::Relaxed) as f64 / t as f64).min(1.0) as f32
+        }
     }
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -51,7 +55,11 @@ impl Progress {
         self.cancel.load(Ordering::Relaxed)
     }
     pub fn check(&self) -> Result<()> {
-        if self.cancelled() { Err(Error::Cancelled) } else { Ok(()) }
+        if self.cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -74,5 +82,9 @@ pub fn human_size(n: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 { format!("{n} B") } else { format!("{v:.1} {}", U[i]) }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
 }

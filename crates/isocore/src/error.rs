@@ -5,7 +5,10 @@ pub enum Error {
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("{path}: {source}")]
-    IoPath { path: PathBuf, source: std::io::Error },
+    IoPath {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("not a valid disc image: {0}")]
     Format(String),
     #[error("{0}")]
@@ -25,6 +28,9 @@ pub(crate) trait PathCtx<T> {
 }
 impl<T> PathCtx<T> for std::io::Result<T> {
     fn at(self, p: &std::path::Path) -> Result<T> {
-        self.map_err(|source| Error::IoPath { path: p.to_path_buf(), source })
+        self.map_err(|source| Error::IoPath {
+            path: p.to_path_buf(),
+            source,
+        })
     }
 }

@@ -118,7 +118,10 @@ impl Project {
                 link_target: None,
             }],
             image: None,
-            info: ImageInfo { tree_source: "New project".into(), ..Default::default() },
+            info: ImageInfo {
+                tree_source: "New project".into(),
+                ..Default::default()
+            },
             volume_label: "NEW_DISC".into(),
             boot: vec![],
             boot_catalog: None,
@@ -135,7 +138,11 @@ impl Project {
         }
         let mut p = Project::new();
         p.image = Some(path.to_path_buf());
-        p.info = ImageInfo { file_size, tree_source: String::new(), ..Default::default() };
+        p.info = ImageInfo {
+            file_size,
+            tree_source: String::new(),
+            ..Default::default()
+        };
 
         let vds = iso9660::read_descriptors(&f)?;
         let mut has_tree = false;
@@ -203,7 +210,10 @@ impl Project {
 
     pub fn push(&mut self, parent: NodeId, node: Node) -> NodeId {
         let id = self.nodes.len();
-        self.nodes.push(Node { parent: Some(parent), ..node });
+        self.nodes.push(Node {
+            parent: Some(parent),
+            ..node
+        });
         self.nodes[parent].children.push(id);
         id
     }
@@ -233,7 +243,11 @@ impl Project {
     }
 
     pub fn child_named(&self, dir: NodeId, name: &str) -> Option<NodeId> {
-        self.nodes[dir].children.iter().copied().find(|&c| self.nodes[c].name == name)
+        self.nodes[dir]
+            .children
+            .iter()
+            .copied()
+            .find(|&c| self.nodes[c].name == name)
     }
 
     /// Children sorted: directories first, then case-insensitive by name.
@@ -273,16 +287,21 @@ impl Project {
     }
 
     fn check_name(&self, dir: NodeId, name: &str, except: Option<NodeId>) -> Result<()> {
-        if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\0')
+        {
             return Err(Error::Invalid(format!("invalid name: {name:?}")));
         }
         if name.len() > 255 {
             return Err(Error::Invalid("name longer than 255 bytes".into()));
         }
-        if let Some(c) = self.child_named(dir, name) {
-            if Some(c) != except {
-                return Err(Error::Invalid(format!("\"{name}\" already exists")));
-            }
+        if let Some(c) = self.child_named(dir, name)
+            && Some(c) != except
+        {
+            return Err(Error::Invalid(format!("\"{name}\" already exists")));
         }
         Ok(())
     }
@@ -294,7 +313,9 @@ impl Project {
     }
 
     pub fn rename(&mut self, id: NodeId, name: &str) -> Result<()> {
-        let parent = self.nodes[id].parent.ok_or_else(|| Error::Invalid("cannot rename root".into()))?;
+        let parent = self.nodes[id]
+            .parent
+            .ok_or_else(|| Error::Invalid("cannot rename root".into()))?;
         self.check_name(parent, name, Some(id))?;
         self.nodes[id].name = name.to_string();
         self.dirty = true;
@@ -303,11 +324,14 @@ impl Project {
 
     /// Detach a node from its parent. Boot entries pointing into it are dropped.
     pub fn remove(&mut self, id: NodeId) {
-        let Some(parent) = self.nodes[id].parent else { return };
+        let Some(parent) = self.nodes[id].parent else {
+            return;
+        };
         self.nodes[parent].children.retain(|&c| c != id);
         self.nodes[id].parent = None;
         let gone: std::collections::HashSet<_> = self.subtree(id).into_iter().collect();
-        self.boot.retain(|b| !matches!(b.image, crate::boot::BootImage::Node(n) if gone.contains(&n)));
+        self.boot
+            .retain(|b| !matches!(b.image, crate::boot::BootImage::Node(n) if gone.contains(&n)));
         if self.boot_catalog.is_some_and(|c| gone.contains(&c)) {
             self.boot_catalog = None;
         }
@@ -345,24 +369,44 @@ impl Project {
         let mode = None;
         self.dirty = true;
         if md.is_symlink() {
-            let target = std::fs::read_link(path).at(path)?.to_string_lossy().into_owned();
-            return Ok(self.push(parent, Node {
-                kind: NodeKind::Symlink,
-                link_target: Some(target),
-                mode,
-                ..file_node(&name, 0, mtime, Source::None)
-            }));
+            let target = std::fs::read_link(path)
+                .at(path)?
+                .to_string_lossy()
+                .into_owned();
+            return Ok(self.push(
+                parent,
+                Node {
+                    kind: NodeKind::Symlink,
+                    link_target: Some(target),
+                    mode,
+                    ..file_node(&name, 0, mtime, Source::None)
+                },
+            ));
         }
         if md.is_dir() {
-            let id = self.push(parent, Node { mode, ..dir_node(&name, mtime) });
-            let mut entries: Vec<_> = std::fs::read_dir(path).at(path)?.collect::<Result<_, _>>()?;
+            let id = self.push(
+                parent,
+                Node {
+                    mode,
+                    ..dir_node(&name, mtime)
+                },
+            );
+            let mut entries: Vec<_> = std::fs::read_dir(path)
+                .at(path)?
+                .collect::<Result<_, _>>()?;
             entries.sort_by_key(|e| e.file_name());
             for e in entries {
                 self.add_local(id, &e.path())?;
             }
             return Ok(id);
         }
-        Ok(self.push(parent, Node { mode, ..file_node(&name, md.len(), mtime, Source::Local(path.into())) }))
+        Ok(self.push(
+            parent,
+            Node {
+                mode,
+                ..file_node(&name, md.len(), mtime, Source::Local(path.into()))
+            },
+        ))
     }
 
     /// Build a project from a folder: its contents become the image root.
@@ -396,5 +440,10 @@ pub fn dir_node(name: &str, mtime: i64) -> Node {
 }
 
 pub fn file_node(name: &str, size: u64, mtime: i64, source: Source) -> Node {
-    Node { kind: NodeKind::File, size, source, ..dir_node(name, mtime) }
+    Node {
+        kind: NodeKind::File,
+        size,
+        source,
+        ..dir_node(name, mtime)
+    }
 }

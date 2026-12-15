@@ -10,7 +10,16 @@ use std::path::{Path, PathBuf};
 
 /// Names come from untrusted images: never allow path traversal.
 fn safe_name(n: &str) -> String {
-    let s: String = n.chars().map(|c| if c == '/' || c == '\\' || c == '\0' || (cfg!(windows) && ":*?\"<>|".contains(c)) { '_' } else { c }).collect();
+    let s: String = n
+        .chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c == '\0' || (cfg!(windows) && ":*?\"<>|".contains(c)) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
     match s.as_str() {
         "" | "." | ".." => "_".into(),
         _ => s,
@@ -24,7 +33,16 @@ pub fn extract(p: &Project, ids: &[NodeId], dest: &Path, pr: &Progress) -> Resul
     let mut links: Vec<(String, PathBuf)> = vec![];
     let mut stack: Vec<(NodeId, PathBuf)> = ids
         .iter()
-        .map(|&i| (i, if p.nodes[i].parent.is_none() { dest.to_path_buf() } else { dest.join(safe_name(&p.nodes[i].name)) }))
+        .map(|&i| {
+            (
+                i,
+                if p.nodes[i].parent.is_none() {
+                    dest.to_path_buf()
+                } else {
+                    dest.join(safe_name(&p.nodes[i].name))
+                },
+            )
+        })
         .collect();
     while let Some((id, path)) = stack.pop() {
         let n = &p.nodes[id];
@@ -53,7 +71,9 @@ pub fn extract(p: &Project, ids: &[NodeId], dest: &Path, pr: &Progress) -> Resul
             f.set_len(n.size).at(path)?;
             h.write_source(&n.source, n.size, &mut f, 0, pr)?;
             if n.mtime > 0 {
-                let _ = f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(n.mtime as u64));
+                let _ = f.set_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(n.mtime as u64),
+                );
             }
             #[cfg(unix)]
             if let Some(m) = n.mode {

@@ -54,11 +54,27 @@ impl BootEntry {
         }
     }
     pub fn bios(node: NodeId) -> Self {
-        BootEntry { platform: PLATFORM_BIOS, media: 0, load_segment: 0, system_type: 0, sector_count: 4, image: BootImage::Node(node), boot_info_table: true }
+        BootEntry {
+            platform: PLATFORM_BIOS,
+            media: 0,
+            load_segment: 0,
+            system_type: 0,
+            sector_count: 4,
+            image: BootImage::Node(node),
+            boot_info_table: true,
+        }
     }
     pub fn efi(node: NodeId, size: u64) -> Self {
         let count = size.div_ceil(512).min(0xFFFF) as u16;
-        BootEntry { platform: PLATFORM_EFI, media: 0, load_segment: 0, system_type: 0, sector_count: count, image: BootImage::Node(node), boot_info_table: false }
+        BootEntry {
+            platform: PLATFORM_EFI,
+            media: 0,
+            load_segment: 0,
+            system_type: 0,
+            sector_count: count,
+            image: BootImage::Node(node),
+            boot_info_table: false,
+        }
     }
 }
 
@@ -84,8 +100,16 @@ fn blob_size(f: &File, media: u8, count: u16, rba: u64) -> Result<u64> {
             let mut m = [0u8; 512];
             read_exact_at(f, &mut m, rba * SECTOR)?;
             let fat = m[510] == 0x55 && m[511] == 0xAA && le16(&m, 11) == 512;
-            let fat_size = if le16(&m, 19) != 0 { le16(&m, 19) as u64 } else { le32(&m, 32) as u64 } * 512;
-            if fat && fat_size > count as u64 * 512 { fat_size } else { count.max(1) as u64 * 512 }
+            let fat_size = if le16(&m, 19) != 0 {
+                le16(&m, 19) as u64
+            } else {
+                le32(&m, 32) as u64
+            } * 512;
+            if fat && fat_size > count as u64 * 512 {
+                fat_size
+            } else {
+                count.max(1) as u64 * 512
+            }
         }
     }
     .min(256 << 20))
@@ -131,7 +155,10 @@ pub fn read_catalog(f: &File, lba: u32, lba_map: &HashMap<u64, NodeId>) -> Resul
             Some(&n) => {
                 let mut h = [0u8; 16];
                 read_exact_at(f, &mut h, rba * SECTOR)?;
-                (BootImage::Node(n), le32(&h, 8) == 16 && le32(&h, 12) as u64 == rba)
+                (
+                    BootImage::Node(n),
+                    le32(&h, 8) == 16 && le32(&h, 12) as u64 == rba,
+                )
             }
             None => {
                 let mut d = vec![0u8; blob_size(f, media, count, rba)? as usize];
@@ -139,7 +166,15 @@ pub fn read_catalog(f: &File, lba: u32, lba_map: &HashMap<u64, NodeId>) -> Resul
                 (BootImage::Blob(Arc::from(d)), false)
             }
         };
-        out.push(BootEntry { platform, media, load_segment: le16(e, 2), system_type: e[4], sector_count: count, image, boot_info_table: bit });
+        out.push(BootEntry {
+            platform,
+            media,
+            load_segment: le16(e, 2),
+            system_type: e[4],
+            sector_count: count,
+            image,
+            boot_info_table: bit,
+        });
     }
     Ok(out)
 }

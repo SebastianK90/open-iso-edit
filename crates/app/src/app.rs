@@ -1,0 +1,2283 @@
+use crate::i18n::Lang;
+use crate::theme::{
+    self, AMBER, BG0, BG1, BG2, BG3, BORDER, CYAN, FOLDER, GREEN, RED, TEXT, VIOLET, WEAK,
+};
+use crate::tr;
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Key, Layout, Margin, Modifiers, RichText, Sense, Stroke,
+    vec2,
+};
+use egui_extras::{Column, TableBuilder};
+use egui_phosphor::regular as ic;
+use isocore::boot::{BootEntry, BootImage};
+use isocore::hash::Hashes;
+use isocore::project::{NodeId, ROOT};
+use isocore::{NodeKind, Progress, Project, human_size};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------------------
+// Background jobs
+
+enum Done {
+    Opened(Box<Project>, PathBuf),
+    Saved(Box<Project>, PathBuf, u64),
+    Extracted(u64, PathBuf),
+    Hashed(Hashes, PathBuf),
+    UsbWritten,
+    Failed(String),
+    Cancelled,
+}
+
+struct Job {
+    label: String,
+    progress: Arc<Progress>,
+    started: Instant,
+    rx: Receiver<Done>,
+}
+
+fn spawn(
+    label: String,
+    ctx: &egui::Context,
+    f: impl FnOnce(&Progress) -> Done + Send + 'static,
+) -> Job {
+    let progress = Arc::new(Progress::default());
+    let (tx, rx) = channel();
+    let (p, c) = (progress.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let r = f(&p);
+        let _ = tx.send(r);
+        c.request_repaint();
+    });
+    Job {
+        label,
+        progress,
+        started: Instant::now(),
+        rx,
+    }
+}
+
+fn fail(e: isocore::Error) -> Done {
+    match e {
+        isocore::Error::Cancelled => Done::Cancelled,
+        e => Done::Failed(e.to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortBy {
+    Name,
+    Size,
+    Type,
+    Modified,
+}
+
+enum Dialog {
+    None,
+    NewFolder(String),
+    Rename(NodeId, String),
+    Hash {
+        file: PathBuf,
+        hashes: Hashes,
+        compare: String,
+    },
+    Usb {
+        image: PathBuf,
+        devices: Vec<isocore::usb::Device>,
+        sel: Option<usize>,
+        verify: bool,
+        armed: bool,
+    },
+    Confirm(Pending),
+    About,
+}
+
+enum Pending {
+    New,
+    NewFromFolder,
+    Open(Option<PathBuf>),
+    Quit,
+}
+
+struct Toast {
+    text: String,
+    color: Color32,
+    at: Instant,
+}
+
+pub struct App {
+    lang: Lang,
+    project: Option<Project>,
+    /// Image file the project was loaded from / last saved to.
+    file: Option<PathBuf>,
+    cwd: NodeId,
+    selection: HashSet<NodeId>,
+    anchor: Option<usize>,
+    sort: (SortBy, bool),
+    filter: String,
+    job: Option<Job>,
+    dialog: Dialog,
+    toasts: Vec<Toast>,
+    allow_close: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> Self {
+        theme::apply(&cc.egui_ctx);
+        let lang = cc
+            .storage
+            .and_then(|s| s.get_string("lang"))
+            .and_then(|c| Lang::from_code(&c))
+            .unwrap_or_else(Lang::detect);
+        let mut app = App {
+            lang,
+            project: None,
+            file: None,
+            cwd: ROOT,
+            selection: HashSet::new(),
+            anchor: None,
+            sort: (SortBy::Name, true),
+            filter: String::new(),
+            job: None,
+            dialog: Dialog::None,
+            toasts: vec![],
+            allow_close: false,
+        };
+        if let Some(p) = open {
+            if p.is_dir() {
+                app.load_folder(&p);
+            } else {
+                app.open_path(p, &cc.egui_ctx);
+            }
+        }
+        app
+    }
+
+    fn toast(&mut self, text: impl Into<String>, color: Color32) {
+        self.toasts.push(Toast {
+            text: text.into(),
+            color,
+            at: Instant::now(),
+        });
+    }
+
+    fn dirty(&self) -> bool {
+        self.project.as_ref().is_some_and(|p| p.dirty)
+    }
+
+    fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    fn set_project(&mut self, p: Project, file: Option<PathBuf>) {
+        self.project = Some(p);
+        self.file = file;
+        self.cwd = ROOT;
+        self.selection.clear();
+        self.anchor = None;
+        self.filter.clear();
+    }
+
+    // ---- actions ---------------------------------------------------------
+
+    fn guard(&mut self, next: Pending, ctx: &egui::Context) {
+        if self.dirty() {
+            self.dialog = Dialog::Confirm(next);
+        } else {
+            self.run_pending(next, ctx);
+        }
+    }
+
+    fn run_pending(&mut self, p: Pending, ctx: &egui::Context) {
+        match p {
+            Pending::New => self.set_project(Project::new(), None),
+            Pending::NewFromFolder => {
+                if let Some(d) = rfd::FileDialog::new()
+                    .set_title(tr!(self.lang, "Choose a folder", "Ordner wählen"))
+                    .pick_folder()
+                {
+                    self.load_folder(&d);
+                }
+            }
+            Pending::Open(path) => {
+                let path = path.or_else(|| {
+                    rfd::FileDialog::new()
+                        .set_title(tr!(self.lang, "Open disc image", "Abbild öffnen"))
+                        .add_filter(
+                            tr!(self.lang, "Disc images", "Abbilder"),
+                            &["iso", "img", "udf", "ISO", "IMG"],
+                        )
+                        .add_filter(tr!(self.lang, "All files", "Alle Dateien"), &["*"])
+                        .pick_file()
+                });
+                if let Some(p) = path {
+                    self.open_path(p, ctx);
+                }
+            }
+            Pending::Quit => {
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn load_folder(&mut self, d: &Path) {
+        match Project::from_folder(d) {
+            Ok(mut p) => {
+                p.dirty = true;
+                self.set_project(p, None);
+            }
+            Err(e) => self.toast(e.to_string(), RED),
+        }
+    }
+
+    fn open_path(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let p2 = path.clone();
+        self.job = Some(spawn(
+            format!(
+                "{} {}",
+                tr!(self.lang, "Opening", "Öffne"),
+                file_name(&path)
+            ),
+            ctx,
+            move |_| match Project::open(&p2) {
+                Ok(p) => Done::Opened(Box::new(p), p2),
+                Err(e) => fail(e),
+            },
+        ));
+    }
+
+    fn save(&mut self, ctx: &egui::Context) {
+        let Some(p) = &self.project else { return };
+        let name = format!(
+            "{}.iso",
+            if p.volume_label.is_empty() {
+                "image"
+            } else {
+                &p.volume_label
+            }
+        );
+        let mut dlg = rfd::FileDialog::new()
+            .set_title(tr!(self.lang, "Save ISO image", "ISO-Abbild speichern"))
+            .add_filter("ISO", &["iso"])
+            .set_file_name(name);
+        if let Some(dir) = self.file.as_ref().and_then(|f| f.parent()) {
+            dlg = dlg.set_directory(dir);
+        }
+        let Some(out) = dlg.save_file() else { return };
+        let p = p.clone();
+        self.job = Some(spawn(
+            format!(
+                "{} {}",
+                tr!(self.lang, "Writing", "Schreibe"),
+                file_name(&out)
+            ),
+            ctx,
+            move |pr| {
+                match isocore::writer::write_iso(&p, &out, Default::default(), pr) {
+                    // Reload so the project points at the new, consistent image.
+                    Ok(n) => match Project::open(&out) {
+                        Ok(np) => Done::Saved(Box::new(np), out, n),
+                        Err(e) => fail(e),
+                    },
+                    Err(e) => fail(e),
+                }
+            },
+        ));
+    }
+
+    fn extract(&mut self, ids: Vec<NodeId>, ctx: &egui::Context) {
+        let Some(p) = &self.project else { return };
+        let Some(dest) = rfd::FileDialog::new()
+            .set_title(tr!(self.lang, "Extract to…", "Extrahieren nach…"))
+            .pick_folder()
+        else {
+            return;
+        };
+        let p = p.clone();
+        self.job = Some(spawn(
+            tr!(self.lang, "Extracting", "Extrahiere").into(),
+            ctx,
+            move |pr| match isocore::extract::extract(&p, &ids, &dest, pr) {
+                Ok(n) => Done::Extracted(n, dest),
+                Err(e) => fail(e),
+            },
+        ));
+    }
+
+    fn hash(&mut self, ctx: &egui::Context) {
+        let file = self.file.clone().or_else(|| {
+            rfd::FileDialog::new()
+                .set_title(tr!(
+                    self.lang,
+                    "Choose file to check",
+                    "Datei zum Prüfen wählen"
+                ))
+                .pick_file()
+        });
+        let Some(file) = file else { return };
+        let f2 = file.clone();
+        self.job = Some(spawn(
+            tr!(self.lang, "Calculating checksums", "Berechne Prüfsummen").into(),
+            ctx,
+            move |pr| match isocore::hash::hash_file(&f2, pr) {
+                Ok(h) => Done::Hashed(h, f2),
+                Err(e) => fail(e),
+            },
+        ));
+    }
+
+    fn open_usb(&mut self) {
+        let image = self.file.clone().or_else(|| {
+            rfd::FileDialog::new()
+                .set_title(tr!(
+                    self.lang,
+                    "Choose image to write",
+                    "Abbild zum Schreiben wählen"
+                ))
+                .add_filter("Image", &["iso", "img"])
+                .pick_file()
+        });
+        if let Some(image) = image {
+            self.dialog = Dialog::Usb {
+                image,
+                devices: isocore::usb::list(),
+                sel: None,
+                verify: true,
+                armed: false,
+            };
+        }
+    }
+
+    fn add_paths(&mut self, paths: Vec<PathBuf>) {
+        if self.project.is_none() {
+            self.set_project(Project::new(), None);
+        }
+        let cwd = self.cwd;
+        let p = self.project.as_mut().unwrap();
+        let mut errs = vec![];
+        let n = paths.len();
+        for path in paths {
+            if let Err(e) = p.add_local(cwd, &path) {
+                errs.push(e.to_string());
+            }
+        }
+        if errs.is_empty() {
+            let msg = format!(
+                "{n} {}",
+                tr!(self.lang, "item(s) added", "Element(e) hinzugefügt")
+            );
+            self.toast(msg, GREEN);
+        } else {
+            self.toast(errs.join("\n"), RED);
+        }
+    }
+
+    fn delete_selection(&mut self) {
+        let Some(p) = &mut self.project else { return };
+        let n = self.selection.len();
+        for id in self.selection.drain() {
+            p.remove(id);
+        }
+        if n > 0 {
+            let msg = format!(
+                "{n} {}",
+                tr!(self.lang, "item(s) removed", "Element(e) entfernt")
+            );
+            self.toast(msg, AMBER);
+        }
+    }
+
+    fn poll_job(&mut self) {
+        let Some(job) = &self.job else { return };
+        let Ok(done) = job.rx.try_recv() else { return };
+        let elapsed = job.started.elapsed();
+        self.job = None;
+        let l = self.lang;
+        match done {
+            Done::Opened(p, path) => {
+                self.set_project(*p, Some(path));
+            }
+            Done::Saved(p, path, n) => {
+                let msg = format!(
+                    "{} {} ({}, {:.1}s)",
+                    tr!(l, "Saved", "Gespeichert:"),
+                    file_name(&path),
+                    human_size(n),
+                    elapsed.as_secs_f32()
+                );
+                self.set_project(*p, Some(path));
+                self.toast(msg, GREEN);
+            }
+            Done::Extracted(n, dest) => {
+                let msg = format!(
+                    "{} {} → {} ({:.1}s)",
+                    human_size(n),
+                    tr!(l, "extracted", "extrahiert"),
+                    dest.display(),
+                    elapsed.as_secs_f32()
+                );
+                self.toast(msg, GREEN);
+            }
+            Done::Hashed(h, f) => {
+                self.dialog = Dialog::Hash {
+                    file: f,
+                    hashes: h,
+                    compare: String::new(),
+                }
+            }
+            Done::UsbWritten => self.toast(
+                tr!(
+                    l,
+                    "Image written to USB drive",
+                    "Abbild auf USB-Laufwerk geschrieben"
+                ),
+                GREEN,
+            ),
+            Done::Failed(e) => self.toast(e, RED),
+            Done::Cancelled => self.toast(tr!(l, "Cancelled", "Abgebrochen"), AMBER),
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if !matches!(self.dialog, Dialog::None) || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let k = |key, m| ctx.input_mut(|i| i.consume_key(m, key));
+        if k(Key::O, Modifiers::COMMAND) {
+            self.guard(Pending::Open(None), ctx);
+        }
+        if k(Key::N, Modifiers::COMMAND) {
+            self.guard(Pending::New, ctx);
+        }
+        if self.project.is_none() || self.busy() {
+            return;
+        }
+        if k(Key::S, Modifiers::COMMAND) {
+            self.save(ctx);
+        }
+        if k(Key::E, Modifiers::COMMAND) {
+            let ids = if self.selection.is_empty() {
+                vec![self.cwd]
+            } else {
+                self.selection.iter().copied().collect()
+            };
+            self.extract(ids, ctx);
+        }
+        if k(Key::Delete, Modifiers::NONE) {
+            self.delete_selection();
+        }
+        if k(Key::F2, Modifiers::NONE) && self.selection.len() == 1 {
+            let id = *self.selection.iter().next().unwrap();
+            let name = self.project.as_ref().unwrap().node(id).name.clone();
+            self.dialog = Dialog::Rename(id, name);
+        }
+        if k(Key::Backspace, Modifiers::NONE)
+            && let Some(p) = self.project.as_ref().and_then(|p| p.node(self.cwd).parent)
+        {
+            self.cwd = p;
+            self.selection.clear();
+        }
+        if k(Key::A, Modifiers::COMMAND) {
+            self.selection = self
+                .project
+                .as_ref()
+                .unwrap()
+                .node(self.cwd)
+                .children
+                .iter()
+                .copied()
+                .collect();
+        }
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn kind_label(l: Lang, n: &isocore::Node) -> String {
+    match n.kind {
+        NodeKind::Dir => tr!(l, "Folder", "Ordner").into(),
+        NodeKind::Symlink => tr!(l, "Link", "Verknüpfung").into(),
+        NodeKind::File => match n.name.rsplit_once('.') {
+            Some((b, e)) if !b.is_empty() && e.len() <= 8 => {
+                format!("{} {}", e.to_uppercase(), tr!(l, "file", "-Datei")).replace(" -", "-")
+            }
+            _ => tr!(l, "File", "Datei").into(),
+        },
+    }
+}
+
+fn icon_for(n: &isocore::Node) -> (&'static str, Color32) {
+    match n.kind {
+        NodeKind::Dir => (ic::FOLDER, FOLDER),
+        NodeKind::Symlink => (ic::LINK, CYAN),
+        NodeKind::File => {
+            let e = n
+                .name
+                .rsplit_once('.')
+                .map(|(_, e)| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            match e.as_str() {
+                "iso" | "img" | "udf" | "bin" | "efi" => (ic::DISC, VIOLET),
+                "zip" | "gz" | "xz" | "zst" | "bz2" | "7z" | "tar" | "cab" | "wim" | "squashfs"
+                | "cpio" => (ic::FILE_ZIP, AMBER),
+                "exe" | "com" | "msi" | "sh" | "c32" => (ic::LIGHTNING, GREEN),
+                "cfg" | "conf" | "txt" | "md" | "inf" | "ini" | "xml" | "json" => {
+                    (ic::FILE, Color32::from_rgb(0xA5, 0xB4, 0xFC))
+                }
+                _ => (ic::FILE, WEAK),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UI
+
+impl eframe::App for App {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("lang", self.lang.code().into());
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_job();
+        if self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+
+        // Window close with unsaved changes.
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty() && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.dialog = Dialog::Confirm(Pending::Quit);
+        }
+
+        let title = match (&self.file, self.dirty()) {
+            (Some(f), d) => format!(
+                "{}{} — open-iso-edit",
+                if d { "● " } else { "" },
+                file_name(f)
+            ),
+            (None, true) => "● open-iso-edit".into(),
+            (None, false) => "open-iso-edit".into(),
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+
+        // Drag & drop from the file manager.
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if !dropped.is_empty() && !self.busy() {
+            let is_img = |p: &PathBuf| {
+                p.extension().is_some_and(|e| {
+                    matches!(e.to_ascii_lowercase().to_str(), Some("iso" | "img" | "udf"))
+                })
+            };
+            if self.project.is_none() && dropped.len() == 1 && is_img(&dropped[0]) {
+                self.open_path(dropped[0].clone(), &ctx);
+            } else {
+                self.add_paths(dropped);
+            }
+        }
+
+        self.shortcuts(&ctx);
+        self.header(ui);
+        self.toolbar(ui);
+        self.status_bar(ui);
+        if self.project.is_some() {
+            self.tree_panel(ui);
+            self.info_panel(ui);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(BG0).inner_margin(Margin::same(14)))
+                .show(ui, |ui| self.files_view(ui));
+        } else {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(BG0))
+                .show(ui, |ui| self.welcome(ui));
+        }
+        self.dialogs(&ctx);
+        self.draw_toasts(&ctx);
+        self.drop_overlay(&ctx);
+    }
+}
+
+impl App {
+    fn header(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::top("header")
+            .exact_size(54.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(BG1)
+                    .inner_margin(Margin::symmetric(16, 0)),
+            )
+            .show(ui, |ui| {
+                let full = ui.max_rect();
+                theme::gradient(
+                    ui.painter(),
+                    egui::Rect::from_min_max(
+                        full.left_bottom() - vec2(16.0, 2.0),
+                        full.right_bottom() + vec2(16.0, 0.0),
+                    ),
+                    VIOLET,
+                    CYAN,
+                );
+                ui.horizontal_centered(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                    theme::logo(ui.painter(), r.center(), 14.0);
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("open-iso-edit")
+                            .size(18.0)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    if let Some(f) = &self.file {
+                        ui.label(RichText::new("/").color(BORDER).size(18.0));
+                        ui.label(RichText::new(file_name(f)).color(WEAK).size(14.0));
+                    } else if self.project.is_some() {
+                        ui.label(RichText::new("/").color(BORDER).size(18.0));
+                        ui.label(
+                            RichText::new(tr!(
+                                self.lang,
+                                "Untitled project",
+                                "Unbenanntes Projekt"
+                            ))
+                            .color(WEAK)
+                            .size(14.0),
+                        );
+                    }
+                    if self.dirty() {
+                        theme::chip(ui, tr!(self.lang, "unsaved", "ungespeichert"), AMBER);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(egui::Button::new(RichText::new(ic::INFO).size(18.0)).frame(false))
+                            .on_hover_text(tr!(self.lang, "About", "Über"))
+                            .clicked()
+                        {
+                            self.dialog = Dialog::About;
+                        }
+                        for (l, code) in [(Lang::De, "DE"), (Lang::En, "EN")] {
+                            let sel = self.lang == l;
+                            let b = egui::Button::new(
+                                RichText::new(code).size(12.0).strong().color(if sel {
+                                    TEXT
+                                } else {
+                                    WEAK
+                                }),
+                            )
+                            .fill(if sel { VIOLET.gamma_multiply(0.5) } else { BG2 })
+                            .corner_radius(CornerRadius::same(6))
+                            .min_size(vec2(34.0, 24.0));
+                            if ui.add(b).clicked() {
+                                self.lang = l;
+                            }
+                        }
+                        ui.label(RichText::new(ic::TRANSLATE).color(WEAK).size(16.0));
+                    });
+                });
+            });
+    }
+
+    fn tool(ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool, hint: &str) -> bool {
+        Self::tool_c(ui, icon, label, enabled, hint, false)
+    }
+
+    /// Toolbar button; `compact` shows only the icon (label moves to the tooltip).
+    fn tool_c(
+        ui: &mut egui::Ui,
+        icon: &str,
+        label: &str,
+        enabled: bool,
+        hint: &str,
+        compact: bool,
+    ) -> bool {
+        let text = if compact {
+            RichText::new(icon).size(16.0)
+        } else {
+            RichText::new(format!("{icon}  {label}")).size(13.5)
+        };
+        let b = egui::Button::new(text)
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(CornerRadius::same(8));
+        let tip = if compact {
+            if hint.is_empty() {
+                label.to_string()
+            } else {
+                format!("{label} – {hint}")
+            }
+        } else {
+            hint.to_string()
+        };
+        let r = ui.add_enabled(enabled, b);
+        if tip.is_empty() {
+            r.clicked()
+        } else {
+            r.on_hover_text(tip).clicked()
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let l = self.lang;
+        let has = self.project.is_some();
+        let idle = !self.busy();
+        egui::Panel::top("toolbar")
+            .frame(
+                egui::Frame::new()
+                    .fill(BG1)
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .stroke(Stroke::new(1.0, BORDER)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    // Long (German) labels: fold the editing tools into icons on narrow windows.
+                    let compact =
+                        ui.available_width() < if l == Lang::De { 1560.0 } else { 1300.0 };
+                    let sep = |ui: &mut egui::Ui| {
+                        ui.add_space(4.0);
+                        let (r, _) = ui.allocate_exact_size(vec2(1.0, 22.0), Sense::hover());
+                        ui.painter().rect_filled(r, 0.0, BORDER);
+                        ui.add_space(4.0);
+                    };
+                    ui.menu_button(
+                        RichText::new(format!(
+                            "{}  {}  {}",
+                            ic::PLUS,
+                            tr!(l, "New", "Neu"),
+                            ic::CARET_DOWN
+                        ))
+                        .size(13.5),
+                        |ui| {
+                            if ui
+                                .button(format!(
+                                    "{}  {}",
+                                    ic::FILE_PLUS,
+                                    tr!(l, "Empty image", "Leeres Abbild")
+                                ))
+                                .clicked()
+                            {
+                                self.guard(Pending::New, &ctx);
+                            }
+                            if ui
+                                .button(format!(
+                                    "{}  {}",
+                                    ic::FOLDER_OPEN,
+                                    tr!(l, "Image from folder…", "Abbild aus Ordner…")
+                                ))
+                                .clicked()
+                            {
+                                self.guard(Pending::NewFromFolder, &ctx);
+                            }
+                        },
+                    );
+                    if Self::tool(
+                        ui,
+                        ic::FOLDER_OPEN,
+                        tr!(l, "Open", "Öffnen"),
+                        idle,
+                        "Ctrl+O",
+                    ) {
+                        self.guard(Pending::Open(None), &ctx);
+                    }
+                    let save = egui::Button::new(
+                        RichText::new(format!(
+                            "{}  {}",
+                            ic::FLOPPY_DISK,
+                            tr!(l, "Save ISO", "ISO speichern")
+                        ))
+                        .size(13.5)
+                        .color(Color32::WHITE),
+                    )
+                    .fill(VIOLET)
+                    .corner_radius(CornerRadius::same(8));
+                    if ui
+                        .add_enabled(has && idle, save)
+                        .on_hover_text("Ctrl+S")
+                        .clicked()
+                    {
+                        self.save(&ctx);
+                    }
+                    sep(ui);
+                    if Self::tool_c(
+                        ui,
+                        ic::FILE_PLUS,
+                        tr!(l, "Add files", "Dateien hinzufügen"),
+                        idle,
+                        tr!(
+                            l,
+                            "Add files to the current folder (or drop them here)",
+                            "Dateien zum aktuellen Ordner hinzufügen (oder hierher ziehen)"
+                        ),
+                        compact,
+                    ) && let Some(f) = rfd::FileDialog::new().pick_files()
+                    {
+                        self.add_paths(f);
+                    }
+                    if Self::tool_c(
+                        ui,
+                        ic::TRAY_ARROW_DOWN,
+                        tr!(l, "Add folder", "Ordner hinzufügen"),
+                        idle,
+                        "",
+                        compact,
+                    ) && let Some(f) = rfd::FileDialog::new().pick_folders()
+                    {
+                        self.add_paths(f);
+                    }
+                    if Self::tool_c(
+                        ui,
+                        ic::FOLDER_SIMPLE_PLUS,
+                        tr!(l, "New folder", "Neuer Ordner"),
+                        has && idle,
+                        "",
+                        compact,
+                    ) {
+                        self.dialog = Dialog::NewFolder(String::new());
+                    }
+                    let one = self.selection.len() == 1;
+                    if Self::tool_c(
+                        ui,
+                        ic::PENCIL_SIMPLE,
+                        tr!(l, "Rename", "Umbenennen"),
+                        one && idle,
+                        "F2",
+                        compact,
+                    ) {
+                        let id = *self.selection.iter().next().unwrap();
+                        self.dialog = Dialog::Rename(
+                            id,
+                            self.project.as_ref().unwrap().node(id).name.clone(),
+                        );
+                    }
+                    if Self::tool_c(
+                        ui,
+                        ic::TRASH,
+                        tr!(l, "Delete", "Löschen"),
+                        !self.selection.is_empty() && idle,
+                        "Del",
+                        compact,
+                    ) {
+                        self.delete_selection();
+                    }
+                    sep(ui);
+                    if Self::tool(
+                        ui,
+                        ic::EXPORT,
+                        tr!(l, "Extract", "Extrahieren"),
+                        has && idle,
+                        tr!(
+                            l,
+                            "Extract selection (or current folder) – Ctrl+E",
+                            "Auswahl (oder aktuellen Ordner) extrahieren – Strg+E"
+                        ),
+                    ) {
+                        let ids = if self.selection.is_empty() {
+                            vec![self.cwd]
+                        } else {
+                            self.selection.iter().copied().collect()
+                        };
+                        self.extract(ids, &ctx);
+                    }
+                    if Self::tool(
+                        ui,
+                        ic::FINGERPRINT,
+                        tr!(l, "Checksums", "Prüfsummen"),
+                        idle,
+                        "MD5 · SHA-1 · SHA-256 · CRC32",
+                    ) {
+                        self.hash(&ctx);
+                    }
+                    if isocore::usb::SUPPORTED
+                        && Self::tool(
+                            ui,
+                            ic::USB,
+                            tr!(l, "Write to USB", "Auf USB schreiben"),
+                            idle,
+                            "",
+                        )
+                    {
+                        self.open_usb();
+                    }
+                    if has {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.filter)
+                                    .hint_text(format!(
+                                        "{}  {}",
+                                        ic::MAGNIFYING_GLASS,
+                                        tr!(l, "Search in image…", "Im Abbild suchen…")
+                                    ))
+                                    .desired_width(240.0)
+                                    .margin(Margin::symmetric(10, 6)),
+                            );
+                        });
+                    }
+                });
+            });
+    }
+
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let l = self.lang;
+        egui::Panel::bottom("status")
+            .exact_size(34.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(BG1)
+                    .inner_margin(Margin::symmetric(14, 0))
+                    .stroke(Stroke::new(1.0, BORDER)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    if let Some(p) = &self.project {
+                        let s = p.stats(ROOT);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {} · {} {} · {}",
+                                s.files,
+                                tr!(l, "files", "Dateien"),
+                                s.dirs,
+                                tr!(l, "folders", "Ordner"),
+                                human_size(s.bytes)
+                            ))
+                            .color(WEAK)
+                            .size(12.5),
+                        );
+                        if !self.selection.is_empty() {
+                            let sel: u64 = self.selection.iter().map(|&i| p.stats(i).bytes).sum();
+                            ui.label(
+                                RichText::new(format!(
+                                    "· {} {} ({})",
+                                    self.selection.len(),
+                                    tr!(l, "selected", "ausgewählt"),
+                                    human_size(sel)
+                                ))
+                                .color(CYAN)
+                                .size(12.5),
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(tr!(l, "Ready", "Bereit"))
+                                .color(WEAK)
+                                .size(12.5),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(job) = &self.job {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new(ic::X).color(RED)).frame(false),
+                                )
+                                .on_hover_text(tr!(l, "Cancel", "Abbrechen"))
+                                .clicked()
+                            {
+                                job.progress.cancel();
+                            }
+                            let pr = &job.progress;
+                            let f = pr.fraction();
+                            let done = pr.done.load(std::sync::atomic::Ordering::Relaxed);
+                            let secs = job.started.elapsed().as_secs_f64().max(0.001);
+                            let speed = done as f64 / secs;
+                            let total = pr.total.load(std::sync::atomic::Ordering::Relaxed);
+                            if total > 0 && speed > 0.0 {
+                                let eta = ((total.saturating_sub(done)) as f64 / speed) as u64;
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}/s · ETA {}:{:02}",
+                                        human_size(speed as u64),
+                                        eta / 60,
+                                        eta % 60
+                                    ))
+                                    .color(WEAK)
+                                    .size(12.5)
+                                    .monospace(),
+                                );
+                            }
+                            let (r, _) = ui.allocate_exact_size(vec2(220.0, 8.0), Sense::hover());
+                            ui.painter().rect_filled(r, CornerRadius::same(4), BG3);
+                            if f > 0.0 {
+                                let fr = egui::Rect::from_min_size(
+                                    r.min,
+                                    vec2(r.width() * f, r.height()),
+                                );
+                                theme::gradient(&ui.painter().with_clip_rect(fr), r, VIOLET, CYAN);
+                            }
+                            ui.label(
+                                RichText::new(format!("{}  {:.0}%", job.label, f * 100.0))
+                                    .size(12.5),
+                            );
+                            ui.add(egui::Spinner::new().size(14.0).color(CYAN));
+                        }
+                    });
+                });
+            });
+    }
+
+    fn tree_panel(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("tree")
+            .resizable(true)
+            .default_size(250.0)
+            .size_range(180.0..=480.0)
+            .frame(egui::Frame::new().fill(BG1).inner_margin(Margin::same(10)))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(tr!(self.lang, "FOLDERS", "ORDNER"))
+                        .size(11.0)
+                        .color(WEAK)
+                        .strong(),
+                );
+                ui.add_space(4.0);
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let open: HashSet<NodeId> = self
+                            .project
+                            .as_ref()
+                            .unwrap()
+                            .ancestors(self.cwd)
+                            .into_iter()
+                            .collect();
+                        self.tree_node(ui, ROOT, &open);
+                    });
+            });
+    }
+
+    fn tree_node(&mut self, ui: &mut egui::Ui, id: NodeId, open: &HashSet<NodeId>) {
+        let p = self.project.as_ref().unwrap();
+        let label = if id == ROOT {
+            if p.volume_label.is_empty() {
+                "/".to_string()
+            } else {
+                p.volume_label.clone()
+            }
+        } else {
+            p.node(id).name.clone()
+        };
+        let kids: Vec<NodeId> = p
+            .sorted_children(id)
+            .into_iter()
+            .filter(|&c| p.node(c).is_dir())
+            .collect();
+        let sel = self.cwd == id;
+        let icon = if id == ROOT {
+            ic::DISC
+        } else if sel {
+            ic::FOLDER_OPEN
+        } else {
+            ic::FOLDER
+        };
+        let color = if id == ROOT { VIOLET } else { FOLDER };
+        let text = RichText::new(format!("{icon}  ")).color(color);
+        let mut job = egui::text::LayoutJob::default();
+        text.append_to(
+            &mut job,
+            ui.style(),
+            egui::FontSelection::Default,
+            Align::Center,
+        );
+        RichText::new(label)
+            .color(if sel {
+                TEXT
+            } else {
+                Color32::from_rgb(0xC5, 0xCB, 0xD8)
+            })
+            .append_to(
+                &mut job,
+                ui.style(),
+                egui::FontSelection::Default,
+                Align::Center,
+            );
+        let clicked = |ui: &mut egui::Ui| {
+            ui.add(egui::Button::selectable(sel, job.clone()).frame_when_inactive(false))
+                .clicked()
+        };
+        if kids.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(18.0);
+                if clicked(ui) {
+                    self.cwd = id;
+                    self.selection.clear();
+                }
+            });
+            return;
+        }
+        let hid = ui.make_persistent_id(("tree", id));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            hid,
+            id == ROOT,
+        );
+        if open.contains(&id) && id != self.cwd {
+            state.set_open(true);
+        }
+        state
+            .show_header(ui, |ui| {
+                if clicked(ui) {
+                    self.cwd = id;
+                    self.selection.clear();
+                }
+            })
+            .body(|ui| {
+                for c in kids {
+                    self.tree_node(ui, c, open);
+                }
+            });
+    }
+
+    fn info_panel(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let l = self.lang;
+        egui::Panel::right("info").resizable(false).default_size(300.0).frame(egui::Frame::new().fill(BG1)).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+              egui::Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
+                ui.set_width(ui.available_width() - 24.0);
+                let p = self.project.as_mut().unwrap();
+                theme::card(ui, |ui| {
+                    ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME")).size(11.0).color(WEAK).strong());
+                    let r = ui.add(egui::TextEdit::singleline(&mut p.volume_label).desired_width(f32::INFINITY).font(egui::FontId::proportional(16.0)).margin(Margin::symmetric(8, 6)));
+                    if r.changed() {
+                        p.dirty = true;
+                    }
+                    ui.add_space(8.0);
+                    let s = p.stats(ROOT);
+                    let est = s.bytes + (s.files + s.dirs) * 2048 + 64 * 1024;
+                    ui.columns(2, |c| {
+                        stat(&mut c[0], ic::FILE, tr!(l, "Files", "Dateien"), &s.files.to_string());
+                        stat(&mut c[1], ic::FOLDERS, tr!(l, "Folders", "Ordner"), &s.dirs.to_string());
+                    });
+                    ui.add_space(4.0);
+                    ui.columns(2, |c| {
+                        stat(&mut c[0], ic::PACKAGE, tr!(l, "Content", "Inhalt"), &human_size(s.bytes));
+                        stat(&mut c[1], ic::DISC, tr!(l, "Image (est.)", "Abbild (ca.)"), &human_size(est));
+                    });
+                    ui.add_space(8.0);
+                    // Media fill indicator.
+                    let media = [("CD 700 MB", 737_280_000u64), ("DVD 4.7 GB", 4_700_372_992), ("DVD DL 8.5 GB", 8_543_666_176), ("BD 25 GB", 25_025_314_816)];
+                    let (name, cap) = media.iter().copied().find(|(_, c)| est <= *c).unwrap_or(("BD 50 GB", 50_050_629_632));
+                    let f = (est as f32 / cap as f32).min(1.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{} {name}", tr!(l, "Fits on", "Passt auf"))).size(12.0).color(WEAK));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(format!("{:.0}%", f * 100.0)).size(12.0).color(WEAK)));
+                    });
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+                    ui.painter().rect_filled(r, CornerRadius::same(3), BG3);
+                    theme::gradient(&ui.painter().with_clip_rect(egui::Rect::from_min_size(r.min, vec2(r.width() * f, 6.0))), r, VIOLET, CYAN);
+                });
+                ui.add_space(10.0);
+                theme::card(ui, |ui| {
+                    ui.label(RichText::new(tr!(l, "FILE SYSTEMS", "DATEISYSTEME")).size(11.0).color(WEAK).strong());
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if p.info.filesystems.is_empty() {
+                            for f in ["ISO 9660", "Joliet", "Rock Ridge"] {
+                                theme::chip(ui, f, CYAN);
+                            }
+                        }
+                        for f in &p.info.filesystems {
+                            let c = if f.starts_with("UDF") { VIOLET } else if f.contains("Torito") { GREEN } else { CYAN };
+                            theme::chip(ui, f, c);
+                        }
+                        if p.info.hybrid {
+                            theme::chip(ui, tr!(l, "Hybrid (USB bootable)", "Hybrid (USB-bootfähig)"), AMBER);
+                        }
+                    });
+                    if !p.info.filesystems.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("{} {}", tr!(l, "Showing tree from", "Angezeigter Baum:"), p.info.tree_source)).size(12.0).color(WEAK));
+                    } else {
+                        ui.label(RichText::new(tr!(l, "Will be written as ISO 9660 + Joliet + Rock Ridge", "Wird als ISO 9660 + Joliet + Rock Ridge geschrieben")).size(12.0).color(WEAK));
+                    }
+                });
+                ui.add_space(10.0);
+                theme::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(tr!(l, "BOOT (EL TORITO)", "BOOT (EL TORITO)")).size(11.0).color(WEAK).strong());
+                    });
+                    if p.boot.is_empty() {
+                        ui.label(RichText::new(tr!(l, "Not bootable. Right-click a boot image in the file list to add one.", "Nicht bootfähig. Rechtsklick auf ein Boot-Abbild in der Dateiliste, um es hinzuzufügen.")).size(12.5).color(WEAK));
+                    }
+                    let mut remove = None;
+                    for (i, b) in p.boot.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            theme::chip(ui, b.platform_name(), if b.platform == isocore::boot::PLATFORM_EFI { CYAN } else { GREEN });
+                            let what = match b.image {
+                                BootImage::Node(n) => p.path(n),
+                                BootImage::Blob(ref d) => format!("{} ({})", tr!(l, "hidden image", "verstecktes Abbild"), human_size(d.len() as u64)),
+                            };
+                            ui.add(egui::Label::new(RichText::new(what).size(12.5)).truncate()).on_hover_text(format!("{} · {} × 512 B{}", b.media_name(), b.sector_count, if b.boot_info_table { " · boot-info-table" } else { "" }));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.add(egui::Button::new(RichText::new(ic::X).color(WEAK)).frame(false)).clicked() {
+                                    remove = Some(i);
+                                }
+                            });
+                        });
+                    }
+                    if let Some(i) = remove {
+                        p.boot.remove(i);
+                        p.dirty = true;
+                    }
+                    if p.info.hybrid {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("{} {}", ic::WARNING, tr!(l, "The hybrid MBR is not kept when saving; use the original image for USB boot.", "Der Hybrid-MBR wird beim Speichern nicht übernommen; für USB-Boot das Originalabbild verwenden."))).size(12.0).color(AMBER));
+                    }
+                });
+                if !p.info.volume_id.is_empty() || p.info.created.is_some() {
+                    ui.add_space(10.0);
+                    theme::card(ui, |ui| {
+                        ui.label(RichText::new(tr!(l, "DETAILS", "DETAILS")).size(11.0).color(WEAK).strong());
+                        egui::Grid::new("details").num_columns(2).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
+                            let mut row = |k: &str, v: String| {
+                                if !v.is_empty() {
+                                    ui.label(RichText::new(k).color(WEAK).size(12.5));
+                                    ui.add(egui::Label::new(RichText::new(v).size(12.5)).truncate());
+                                    ui.end_row();
+                                }
+                            };
+                            row(tr!(l, "Image size", "Abbildgröße"), human_size(p.info.file_size));
+                            row(tr!(l, "Sectors", "Sektoren"), p.info.block_count.to_string());
+                            row("System", p.info.system_id.clone());
+                            row(tr!(l, "Publisher", "Herausgeber"), p.info.publisher.clone());
+                            row(tr!(l, "Preparer", "Ersteller"), p.info.preparer.clone());
+                            row(tr!(l, "Application", "Anwendung"), p.info.application.clone());
+                            row(tr!(l, "Created", "Erstellt"), p.info.created.map(isocore::time::format).unwrap_or_default());
+                            row(tr!(l, "Modified", "Geändert"), p.info.modified.map(isocore::time::format).unwrap_or_default());
+                        });
+                    });
+                }
+              });
+            });
+        });
+        let _ = ctx;
+    }
+
+    fn rows(&self) -> Vec<NodeId> {
+        let p = self.project.as_ref().unwrap();
+        let mut v: Vec<NodeId> = if self.filter.trim().is_empty() {
+            p.node(self.cwd).children.clone()
+        } else {
+            let q = self.filter.trim().to_lowercase();
+            p.subtree(self.cwd)
+                .into_iter()
+                .skip(1)
+                .filter(|&i| p.node(i).name.to_lowercase().contains(&q))
+                .take(5000)
+                .collect()
+        };
+        let (by, asc) = self.sort;
+        v.sort_by(|&a, &b| {
+            let (na, nb) = (p.node(a), p.node(b));
+            let o = match by {
+                SortBy::Name => na.name.to_lowercase().cmp(&nb.name.to_lowercase()),
+                SortBy::Size => p.stats(a).bytes.cmp(&p.stats(b).bytes),
+                SortBy::Type => kind_label(self.lang, na).cmp(&kind_label(self.lang, nb)),
+                SortBy::Modified => na.mtime.cmp(&nb.mtime),
+            };
+            nb.is_dir()
+                .cmp(&na.is_dir())
+                .then(if asc { o } else { o.reverse() })
+        });
+        v
+    }
+
+    fn files_view(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let l = self.lang;
+        // Breadcrumbs
+        ui.horizontal(|ui| {
+            let p = self.project.as_ref().unwrap();
+            let up = p.node(self.cwd).parent;
+            if ui
+                .add_enabled(
+                    up.is_some(),
+                    egui::Button::new(RichText::new(ic::ARROW_UP).size(15.0)).fill(BG2),
+                )
+                .on_hover_text(tr!(l, "Up (Backspace)", "Nach oben (Rücktaste)"))
+                .clicked()
+            {
+                self.cwd = up.unwrap();
+                self.selection.clear();
+            }
+            let mut goto = None;
+            for (i, a) in p.ancestors(self.cwd).into_iter().enumerate() {
+                if i > 0 {
+                    ui.label(RichText::new(ic::CARET_RIGHT).color(WEAK).size(12.0));
+                }
+                let name = if a == ROOT {
+                    format!(
+                        "{}  {}",
+                        ic::DISC,
+                        if p.volume_label.is_empty() {
+                            "/"
+                        } else {
+                            &p.volume_label
+                        }
+                    )
+                } else {
+                    p.node(a).name.clone()
+                };
+                let cur = a == self.cwd;
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(name)
+                                .color(if cur { TEXT } else { WEAK })
+                                .strong(),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
+                    goto = Some(a);
+                }
+            }
+            if let Some(g) = goto {
+                self.cwd = g;
+                self.selection.clear();
+            }
+        });
+        ui.add_space(8.0);
+
+        let rows = self.rows();
+        let searching = !self.filter.trim().is_empty();
+        if rows.is_empty() {
+            ui.add_space(80.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new(if searching {
+                        ic::MAGNIFYING_GLASS
+                    } else {
+                        ic::FOLDER_OPEN
+                    })
+                    .size(48.0)
+                    .color(BORDER),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(if searching {
+                        tr!(l, "No matches", "Keine Treffer")
+                    } else {
+                        tr!(l, "This folder is empty", "Dieser Ordner ist leer")
+                    })
+                    .size(16.0)
+                    .color(WEAK),
+                );
+                if !searching {
+                    ui.label(
+                        RichText::new(tr!(
+                            l,
+                            "Drop files here or use “Add files”.",
+                            "Dateien hierher ziehen oder „Dateien hinzufügen“ nutzen."
+                        ))
+                        .color(WEAK),
+                    );
+                }
+            });
+            return;
+        }
+
+        let mut open_dir = None;
+        let mut clicked: Option<(usize, Modifiers)> = None;
+        let mut ctx_action: Option<(NodeId, &'static str)> = None;
+        egui::Frame::new()
+            .fill(BG1)
+            .corner_radius(CornerRadius::same(12))
+            .stroke(Stroke::new(1.0, BORDER))
+            .inner_margin(Margin::same(6))
+            .show(ui, |ui| {
+                let p = self.project.as_ref().unwrap();
+                let boot_nodes: HashSet<NodeId> = p
+                    .boot
+                    .iter()
+                    .filter_map(|b| {
+                        if let BootImage::Node(n) = b.image {
+                            Some(n)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                let header =
+                    |ui: &mut egui::Ui, sort: &mut (SortBy, bool), by: SortBy, label: &str| {
+                        let arrow = if sort.0 == by {
+                            if sort.1 { ic::CARET_UP } else { ic::CARET_DOWN }
+                        } else {
+                            ""
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(format!("{label} {arrow}"))
+                                        .size(12.0)
+                                        .color(WEAK)
+                                        .strong(),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            *sort = if sort.0 == by {
+                                (by, !sort.1)
+                            } else {
+                                (by, true)
+                            };
+                        }
+                    };
+                let mut sort = self.sort;
+                TableBuilder::new(ui)
+                    .striped(true)
+                    .resizable(false)
+                    .sense(Sense::click())
+                    .cell_layout(Layout::left_to_right(Align::Center))
+                    .column(Column::remainder().at_least(180.0).clip(true))
+                    .column(Column::initial(88.0).at_least(60.0).clip(true))
+                    .column(Column::initial(96.0).at_least(60.0).clip(true))
+                    .column(Column::initial(128.0).at_least(90.0).clip(true))
+                    .header(28.0, |mut h| {
+                        h.col(|ui| header(ui, &mut sort, SortBy::Name, tr!(l, "NAME", "NAME")));
+                        h.col(|ui| header(ui, &mut sort, SortBy::Size, tr!(l, "SIZE", "GRÖSSE")));
+                        h.col(|ui| header(ui, &mut sort, SortBy::Type, tr!(l, "TYPE", "TYP")));
+                        h.col(|ui| {
+                            header(
+                                ui,
+                                &mut sort,
+                                SortBy::Modified,
+                                tr!(l, "MODIFIED", "GEÄNDERT"),
+                            )
+                        });
+                    })
+                    .body(|body| {
+                        body.rows(30.0, rows.len(), |mut row| {
+                            let i = row.index();
+                            let id = rows[i];
+                            let n = p.node(id);
+                            row.set_selected(self.selection.contains(&id));
+                            row.col(|ui| {
+                                let (icon, color) = icon_for(n);
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(icon).size(17.0).color(color));
+                                let name = if searching {
+                                    p.path(id)
+                                } else {
+                                    n.name.clone()
+                                };
+                                ui.add(
+                                    egui::Label::new(RichText::new(name).color(TEXT))
+                                        .truncate()
+                                        .selectable(false),
+                                );
+                                if boot_nodes.contains(&id) {
+                                    theme::chip(ui, "boot", GREEN);
+                                }
+                                if let Some(t) = &n.link_target {
+                                    ui.label(
+                                        RichText::new(format!("{}  {t}", ic::ARROW_RIGHT))
+                                            .color(WEAK)
+                                            .size(12.0),
+                                    );
+                                }
+                            });
+                            row.col(|ui| {
+                                let s = if n.is_dir() {
+                                    format!("{} {}", n.children.len(), tr!(l, "items", "Elemente"))
+                                } else {
+                                    human_size(n.size)
+                                };
+                                ui.label(RichText::new(s).color(WEAK).size(13.0));
+                            });
+                            row.col(|ui| {
+                                ui.label(RichText::new(kind_label(l, n)).color(WEAK).size(13.0));
+                            });
+                            row.col(|ui| {
+                                ui.label(
+                                    RichText::new(if n.mtime > 0 {
+                                        isocore::time::format(n.mtime)
+                                    } else {
+                                        String::new()
+                                    })
+                                    .color(WEAK)
+                                    .size(13.0),
+                                );
+                            });
+                            let r = row.response();
+                            if r.double_clicked() && n.is_dir() {
+                                open_dir = Some(id);
+                            } else if r.clicked() {
+                                clicked = Some((i, r.ctx.input(|i| i.modifiers)));
+                            }
+                            r.context_menu(|ui| {
+                                if n.is_dir()
+                                    && ui
+                                        .button(format!(
+                                            "{}  {}",
+                                            ic::FOLDER_OPEN,
+                                            tr!(l, "Open", "Öffnen")
+                                        ))
+                                        .clicked()
+                                {
+                                    ctx_action = Some((id, "open"));
+                                }
+                                if ui
+                                    .button(format!(
+                                        "{}  {}",
+                                        ic::EXPORT,
+                                        tr!(l, "Extract…", "Extrahieren…")
+                                    ))
+                                    .clicked()
+                                {
+                                    ctx_action = Some((id, "extract"));
+                                }
+                                if ui
+                                    .button(format!(
+                                        "{}  {}",
+                                        ic::PENCIL_SIMPLE,
+                                        tr!(l, "Rename", "Umbenennen")
+                                    ))
+                                    .clicked()
+                                {
+                                    ctx_action = Some((id, "rename"));
+                                }
+                                if ui
+                                    .button(format!(
+                                        "{}  {}",
+                                        ic::TRASH,
+                                        tr!(l, "Delete", "Löschen")
+                                    ))
+                                    .clicked()
+                                {
+                                    ctx_action = Some((id, "delete"));
+                                }
+                                if n.kind == NodeKind::File {
+                                    ui.separator();
+                                    if ui
+                                        .button(format!(
+                                            "{}  {}",
+                                            ic::ROCKET_LAUNCH,
+                                            tr!(
+                                                l,
+                                                "Use as BIOS boot image",
+                                                "Als BIOS-Boot-Abbild verwenden"
+                                            )
+                                        ))
+                                        .clicked()
+                                    {
+                                        ctx_action = Some((id, "bios"));
+                                    }
+                                    if ui
+                                        .button(format!(
+                                            "{}  {}",
+                                            ic::ROCKET_LAUNCH,
+                                            tr!(
+                                                l,
+                                                "Use as UEFI boot image",
+                                                "Als UEFI-Boot-Abbild verwenden"
+                                            )
+                                        ))
+                                        .clicked()
+                                    {
+                                        ctx_action = Some((id, "efi"));
+                                    }
+                                }
+                            });
+                        });
+                    });
+                self.sort = sort;
+            });
+
+        if let Some(d) = open_dir {
+            self.cwd = d;
+            self.selection.clear();
+            self.filter.clear();
+            self.anchor = None;
+        }
+        if let Some((i, m)) = clicked {
+            let id = rows[i];
+            if m.shift {
+                let a = self.anchor.unwrap_or(i).min(rows.len() - 1);
+                let (s, e) = (a.min(i), a.max(i));
+                if !m.command {
+                    self.selection.clear();
+                }
+                self.selection.extend(&rows[s..=e]);
+            } else if m.command {
+                if !self.selection.remove(&id) {
+                    self.selection.insert(id);
+                }
+                self.anchor = Some(i);
+            } else {
+                self.selection = [id].into();
+                self.anchor = Some(i);
+            }
+        }
+        if let Some((id, what)) = ctx_action {
+            if !self.selection.contains(&id) {
+                self.selection = [id].into();
+            }
+            match what {
+                "open" => {
+                    self.cwd = id;
+                    self.selection.clear();
+                }
+                "extract" => self.extract(self.selection.iter().copied().collect(), &ctx),
+                "rename" => {
+                    self.dialog =
+                        Dialog::Rename(id, self.project.as_ref().unwrap().node(id).name.clone())
+                }
+                "delete" => self.delete_selection(),
+                "bios" | "efi" => {
+                    let p = self.project.as_mut().unwrap();
+                    let e = if what == "bios" {
+                        BootEntry::bios(id)
+                    } else {
+                        BootEntry::efi(id, p.node(id).size)
+                    };
+                    p.boot.retain(|b| b.platform != e.platform);
+                    p.boot.push(e);
+                    p.boot
+                        .sort_by_key(|b| b.platform == isocore::boot::PLATFORM_EFI);
+                    p.dirty = true;
+                }
+                _ => {}
+            }
+        }
+        // Click on empty space clears the selection.
+        let rest = ui.allocate_response(ui.available_size(), Sense::click());
+        if rest.clicked() {
+            self.selection.clear();
+        }
+    }
+
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let l = self.lang;
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.16).max(20.0));
+            let (r, _) = ui.allocate_exact_size(vec2(110.0, 110.0), Sense::hover());
+            ui.painter()
+                .circle_filled(r.center(), 70.0, VIOLET.gamma_multiply(0.07));
+            ui.painter()
+                .circle_filled(r.center(), 56.0, VIOLET.gamma_multiply(0.08));
+            theme::logo(ui.painter(), r.center(), 44.0);
+            ui.add_space(18.0);
+            ui.label(
+                RichText::new("open-iso-edit")
+                    .size(34.0)
+                    .strong()
+                    .color(TEXT),
+            );
+            ui.label(
+                RichText::new(tr!(
+                    l,
+                    "Create, edit, extract and burn disc images. Fast.",
+                    "Abbilder erstellen, bearbeiten, extrahieren und brennen. Schnell."
+                ))
+                .size(15.0)
+                .color(WEAK),
+            );
+            ui.add_space(28.0);
+            let w = 640.0f32.min(ui.available_width() - 40.0);
+            ui.allocate_ui_with_layout(
+                vec2(w, 120.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    let cw = (w - 3.0 * 12.0) / 4.0;
+                    let big = |ui: &mut egui::Ui,
+                               icon: &str,
+                               title: &str,
+                               sub: &str,
+                               accent: Color32|
+                     -> bool {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(cw, 116.0), Sense::click());
+                        let hov = resp.hovered();
+                        let painter = ui.painter();
+                        painter.rect(
+                            rect,
+                            CornerRadius::same(14),
+                            if hov { BG3 } else { BG2 },
+                            Stroke::new(1.0, if hov { accent } else { BORDER }),
+                            egui::StrokeKind::Inside,
+                        );
+                        painter.text(
+                            rect.center_top() + vec2(0.0, 34.0),
+                            egui::Align2::CENTER_CENTER,
+                            icon,
+                            egui::FontId::proportional(30.0),
+                            accent,
+                        );
+                        painter.text(
+                            rect.center_top() + vec2(0.0, 72.0),
+                            egui::Align2::CENTER_CENTER,
+                            title,
+                            egui::FontId::proportional(14.5),
+                            TEXT,
+                        );
+                        painter.text(
+                            rect.center_top() + vec2(0.0, 93.0),
+                            egui::Align2::CENTER_CENTER,
+                            sub,
+                            egui::FontId::proportional(11.5),
+                            WEAK,
+                        );
+                        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                    };
+                    if big(
+                        ui,
+                        ic::FOLDER_OPEN,
+                        tr!(l, "Open image", "Abbild öffnen"),
+                        "ISO · UDF · IMG",
+                        VIOLET,
+                    ) {
+                        self.run_pending(Pending::Open(None), &ctx);
+                    }
+                    if big(
+                        ui,
+                        ic::FOLDERS,
+                        tr!(l, "From folder", "Aus Ordner"),
+                        tr!(l, "build a new ISO", "neue ISO bauen"),
+                        CYAN,
+                    ) {
+                        self.run_pending(Pending::NewFromFolder, &ctx);
+                    }
+                    if big(
+                        ui,
+                        ic::FILE_PLUS,
+                        tr!(l, "Empty project", "Leeres Projekt"),
+                        tr!(l, "add files later", "Dateien später"),
+                        GREEN,
+                    ) {
+                        self.run_pending(Pending::New, &ctx);
+                    }
+                    if big(
+                        ui,
+                        ic::FINGERPRINT,
+                        tr!(l, "Verify file", "Datei prüfen"),
+                        "SHA-256 · MD5",
+                        AMBER,
+                    ) {
+                        self.hash(&ctx);
+                    }
+                },
+            );
+            ui.add_space(26.0);
+            ui.label(
+                RichText::new(format!(
+                    "{}  {}",
+                    ic::DOWNLOAD_SIMPLE,
+                    tr!(
+                        l,
+                        "or drop an ISO file anywhere in this window",
+                        "oder eine ISO-Datei einfach in dieses Fenster ziehen"
+                    )
+                ))
+                .color(WEAK),
+            );
+        });
+    }
+
+    fn drop_overlay(&self, ctx: &egui::Context) {
+        if !ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            return;
+        }
+        let rect = ctx.content_rect();
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("drop"),
+        ));
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(170));
+        let inner = rect.shrink(30.0);
+        painter.rect_stroke(
+            inner,
+            CornerRadius::same(20),
+            Stroke::new(2.0, CYAN),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            inner.center() - vec2(0.0, 20.0),
+            egui::Align2::CENTER_CENTER,
+            ic::DOWNLOAD_SIMPLE,
+            egui::FontId::proportional(48.0),
+            CYAN,
+        );
+        let msg = if self.project.is_some() {
+            tr!(
+                self.lang,
+                "Drop to add to the current folder",
+                "Loslassen, um zum aktuellen Ordner hinzuzufügen"
+            )
+        } else {
+            tr!(self.lang, "Drop to open", "Loslassen zum Öffnen")
+        };
+        painter.text(
+            inner.center() + vec2(0.0, 30.0),
+            egui::Align2::CENTER_CENTER,
+            msg,
+            egui::FontId::proportional(18.0),
+            TEXT,
+        );
+    }
+
+    fn draw_toasts(&mut self, ctx: &egui::Context) {
+        self.toasts
+            .retain(|t| t.at.elapsed() < Duration::from_secs(6));
+        if self.toasts.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+        egui::Area::new(egui::Id::unique("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-16.0, -48.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                for t in &self.toasts {
+                    egui::Frame::new()
+                        .fill(BG2)
+                        .stroke(Stroke::new(1.0, t.color.gamma_multiply(0.6)))
+                        .corner_radius(CornerRadius::same(10))
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_max_width(420.0);
+                            ui.horizontal(|ui| {
+                                let icon = if t.color == RED {
+                                    ic::WARNING
+                                } else if t.color == GREEN {
+                                    ic::CHECK_CIRCLE
+                                } else {
+                                    ic::INFO
+                                };
+                                ui.label(RichText::new(icon).color(t.color).size(18.0));
+                                ui.add(egui::Label::new(RichText::new(&t.text).color(TEXT)).wrap());
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
+            });
+    }
+
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        let l = self.lang;
+        let mut close = false;
+        let mut next: Option<Pending> = None;
+        let mut start_usb: Option<(PathBuf, isocore::usb::Device, bool)> = None;
+        match &mut self.dialog {
+            Dialog::None => return,
+            Dialog::NewFolder(_) | Dialog::Rename(..) => {
+                let rename = matches!(self.dialog, Dialog::Rename(..));
+                let (id, name) = match &mut self.dialog {
+                    Dialog::Rename(id, n) => (Some(*id), n),
+                    Dialog::NewFolder(n) => (None, n),
+                    _ => unreachable!(),
+                };
+                let _ = &name;
+                let mut ok = false;
+                let r = egui::Modal::new(egui::Id::unique("name")).show(ctx, |ui| {
+                    ui.set_width(380.0);
+                    ui.heading(if rename {
+                        tr!(l, "Rename", "Umbenennen")
+                    } else {
+                        tr!(l, "New folder", "Neuer Ordner")
+                    });
+                    ui.add_space(8.0);
+                    let te = ui.add(
+                        egui::TextEdit::singleline(name)
+                            .desired_width(f32::INFINITY)
+                            .margin(Margin::symmetric(8, 6)),
+                    );
+                    te.request_focus();
+                    if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        ok = true;
+                    }
+                    ui.add_space(12.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr!(l, "OK", "OK")).color(Color32::WHITE),
+                                )
+                                .fill(VIOLET),
+                            )
+                            .clicked()
+                        {
+                            ok = true;
+                        }
+                        if ui.button(tr!(l, "Cancel", "Abbrechen")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                if r.should_close() {
+                    close = true;
+                }
+                if ok {
+                    let name = name.trim().to_string();
+                    let p = self.project.as_mut().unwrap();
+                    let res = match id {
+                        Some(id) => p.rename(id, &name),
+                        None => p.new_dir(self.cwd, &name).map(|_| ()),
+                    };
+                    match res {
+                        Ok(()) => close = true,
+                        Err(e) => {
+                            let m = e.to_string();
+                            self.toasts.push(Toast {
+                                text: m,
+                                color: RED,
+                                at: Instant::now(),
+                            });
+                        }
+                    }
+                }
+            }
+            Dialog::Hash {
+                file,
+                hashes,
+                compare,
+            } => {
+                let r = egui::Modal::new(egui::Id::unique("hash")).show(ctx, |ui| {
+                    ui.set_width(620.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(ic::FINGERPRINT).size(22.0).color(CYAN));
+                        ui.heading(tr!(l, "Checksums", "Prüfsummen"));
+                    });
+                    ui.label(RichText::new(file.display().to_string()).color(WEAK));
+                    ui.add_space(10.0);
+                    egui::Grid::new("hashes")
+                        .num_columns(3)
+                        .spacing(vec2(12.0, 8.0))
+                        .show(ui, |ui| {
+                            for (k, v) in [
+                                ("SHA-256", &hashes.sha256),
+                                ("SHA-1", &hashes.sha1),
+                                ("MD5", &hashes.md5),
+                                ("CRC32", &hashes.crc32),
+                            ] {
+                                ui.label(RichText::new(k).color(WEAK).strong());
+                                ui.label(RichText::new(v.as_str()).monospace().color(TEXT));
+                                if ui
+                                    .add(egui::Button::new(ic::COPY).frame(false))
+                                    .on_hover_text(tr!(l, "Copy", "Kopieren"))
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(v.clone());
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(12.0);
+                    ui.label(tr!(
+                        l,
+                        "Compare with a published checksum:",
+                        "Mit veröffentlichter Prüfsumme vergleichen:"
+                    ));
+                    ui.add(
+                        egui::TextEdit::singleline(compare)
+                            .desired_width(f32::INFINITY)
+                            .font(egui::TextStyle::Monospace)
+                            .margin(Margin::symmetric(8, 6)),
+                    );
+                    if !compare.trim().is_empty() {
+                        match hashes.matches(compare) {
+                            Some(alg) => ui.label(
+                                RichText::new(format!(
+                                    "{}  {} {alg}",
+                                    ic::SEAL_CHECK,
+                                    tr!(l, "Match:", "Stimmt überein:")
+                                ))
+                                .color(GREEN)
+                                .strong(),
+                            ),
+                            None => ui.label(
+                                RichText::new(format!(
+                                    "{}  {}",
+                                    ic::WARNING,
+                                    tr!(l, "No match", "Keine Übereinstimmung")
+                                ))
+                                .color(RED)
+                                .strong(),
+                            ),
+                        };
+                    }
+                    ui.add_space(8.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button(tr!(l, "Close", "Schließen")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                close |= r.should_close();
+            }
+            Dialog::Usb {
+                image,
+                devices,
+                sel,
+                verify,
+                armed,
+            } => {
+                let r = egui::Modal::new(egui::Id::unique("usb")).show(ctx, |ui| {
+                    ui.set_width(560.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(ic::USB).size(22.0).color(CYAN));
+                        ui.heading(tr!(
+                            l,
+                            "Write image to USB drive",
+                            "Abbild auf USB-Laufwerk schreiben"
+                        ));
+                    });
+                    ui.label(RichText::new(image.display().to_string()).color(WEAK));
+                    ui.add_space(10.0);
+                    if devices.is_empty() {
+                        ui.label(
+                            RichText::new(tr!(
+                                l,
+                                "No removable drives found. Plug one in and refresh.",
+                                "Keine Wechseldatenträger gefunden. Einstecken und aktualisieren."
+                            ))
+                            .color(WEAK),
+                        );
+                    }
+                    for (i, d) in devices.iter().enumerate() {
+                        let txt = format!(
+                            "{}  {}   {}   {}",
+                            ic::HARD_DRIVES,
+                            d.model,
+                            human_size(d.size),
+                            d.path.display()
+                        );
+                        if ui
+                            .add(
+                                egui::Button::selectable(*sel == Some(i), txt)
+                                    .min_size(vec2(ui.available_width(), 34.0)),
+                            )
+                            .clicked()
+                        {
+                            *sel = Some(i);
+                            *armed = false;
+                        }
+                        if !d.mounts.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "   {} {}",
+                                    tr!(l, "mounted at", "eingehängt unter"),
+                                    d.mounts.join(", ")
+                                ))
+                                .size(12.0)
+                                .color(AMBER),
+                            );
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(format!(
+                                "{}  {}",
+                                ic::ARROW_CLOCKWISE,
+                                tr!(l, "Refresh", "Aktualisieren")
+                            ))
+                            .clicked()
+                        {
+                            *devices = isocore::usb::list();
+                            *sel = None;
+                            *armed = false;
+                        }
+                        ui.checkbox(
+                            verify,
+                            tr!(l, "Verify after writing", "Nach dem Schreiben prüfen"),
+                        );
+                    });
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(RED.gamma_multiply(0.1))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}  {}",
+                                    ic::WARNING,
+                                    tr!(
+                                        l,
+                                        "All data on the selected drive will be erased.",
+                                        "Alle Daten auf dem gewählten Laufwerk werden gelöscht."
+                                    )
+                                ))
+                                .color(RED),
+                            );
+                        });
+                    ui.add_space(10.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = if *armed {
+                            tr!(
+                                l,
+                                "Click again to erase & write",
+                                "Nochmal klicken: löschen & schreiben"
+                            )
+                        } else {
+                            tr!(l, "Write", "Schreiben")
+                        };
+                        if ui
+                            .add_enabled(
+                                sel.is_some(),
+                                egui::Button::new(RichText::new(label).color(Color32::WHITE))
+                                    .fill(if *armed { RED } else { VIOLET }),
+                            )
+                            .clicked()
+                        {
+                            if *armed {
+                                start_usb =
+                                    Some((image.clone(), devices[sel.unwrap()].clone(), *verify));
+                            } else {
+                                *armed = true;
+                            }
+                        }
+                        if ui.button(tr!(l, "Cancel", "Abbrechen")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                close |= r.should_close();
+            }
+            Dialog::Confirm(_) => {
+                let mut choice = None;
+                let r = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+                    ui.set_width(400.0);
+                    ui.heading(tr!(
+                        l,
+                        "Discard unsaved changes?",
+                        "Ungespeicherte Änderungen verwerfen?"
+                    ));
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(tr!(
+                            l,
+                            "Your changes to this image have not been saved yet.",
+                            "Deine Änderungen an diesem Abbild sind noch nicht gespeichert."
+                        ))
+                        .color(WEAK),
+                    );
+                    ui.add_space(14.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr!(l, "Discard", "Verwerfen"))
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(RED),
+                            )
+                            .clicked()
+                        {
+                            choice = Some(true);
+                        }
+                        if ui.button(tr!(l, "Cancel", "Abbrechen")).clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+                if r.should_close() {
+                    choice = Some(false);
+                }
+                if let Some(c) = choice
+                    && let Dialog::Confirm(p) = std::mem::replace(&mut self.dialog, Dialog::None)
+                    && c
+                {
+                    if let Some(pr) = &mut self.project {
+                        pr.dirty = false;
+                    }
+                    next = Some(p);
+                }
+            }
+            Dialog::About => {
+                let r = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
+                    ui.set_width(420.0);
+                    ui.vertical_centered(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(64.0, 64.0), Sense::hover());
+                        theme::logo(ui.painter(), r.center(), 28.0);
+                        ui.label(RichText::new("open-iso-edit").size(22.0).strong());
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {}",
+                                tr!(l, "Version", "Version"),
+                                env!("CARGO_PKG_VERSION")
+                            ))
+                            .color(WEAK),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(tr!(
+                            l,
+                            "A fast, open-source disc image editor written in Rust.",
+                            "Ein schneller Open-Source-Editor für Abbilder, geschrieben in Rust."
+                        ));
+                        ui.label(
+                            RichText::new("ISO 9660 · Joliet · Rock Ridge · UDF · El Torito")
+                                .color(CYAN)
+                                .size(12.5),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(tr!(l, "Licensed under the MIT license", "Lizenz: MIT"))
+                                .color(WEAK)
+                                .size(12.0),
+                        );
+                        ui.add_space(10.0);
+                        if ui.button(tr!(l, "Close", "Schließen")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                close |= r.should_close();
+            }
+        }
+        if close {
+            self.dialog = Dialog::None;
+        }
+        if let Some((image, dev, verify)) = start_usb {
+            self.dialog = Dialog::None;
+            let label = format!(
+                "{} {}",
+                tr!(l, "Writing to", "Schreibe auf"),
+                dev.path.display()
+            );
+            self.job = Some(spawn(
+                label,
+                ctx,
+                move |pr| match isocore::usb::write_image(&image, &dev, verify, pr) {
+                    Ok(()) => Done::UsbWritten,
+                    Err(e) => fail(e),
+                },
+            ));
+        }
+        if let Some(p) = next {
+            self.run_pending(p, ctx);
+        }
+    }
+}
+
+fn stat(ui: &mut egui::Ui, icon: &str, label: &str, value: &str) {
+    let w = ui.available_width() - 20.0;
+    egui::Frame::new()
+        .fill(BG0.gamma_multiply(0.6))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(w);
+            ui.label(
+                RichText::new(format!("{icon}  {label}"))
+                    .size(11.5)
+                    .color(WEAK),
+            );
+            ui.label(RichText::new(value).size(17.0).strong().color(TEXT));
+        });
+}

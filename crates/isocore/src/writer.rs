@@ -24,7 +24,10 @@ pub struct WriteOptions {
 }
 impl Default for WriteOptions {
     fn default() -> Self {
-        WriteOptions { joliet: true, rock_ridge: true }
+        WriteOptions {
+            joliet: true,
+            rock_ridge: true,
+        }
     }
 }
 
@@ -38,7 +41,15 @@ fn both32(v: u32) -> [u8; 8] {
 }
 fn date7(ts: i64) -> [u8; 7] {
     let (y, m, d, h, mi, s) = time::civil(ts.clamp(-2208988800, 5992041599));
-    [(y - 1900).clamp(0, 255) as u8, m as u8, d as u8, h as u8, mi as u8, s as u8, 0]
+    [
+        (y - 1900).clamp(0, 255) as u8,
+        m as u8,
+        d as u8,
+        h as u8,
+        mi as u8,
+        s as u8,
+        0,
+    ]
 }
 fn dec17(ts: i64) -> [u8; 17] {
     let (y, m, d, h, mi, s) = time::civil(ts.clamp(0, 253402300799));
@@ -49,12 +60,25 @@ fn dec17(ts: i64) -> [u8; 17] {
 const NO_DATE: [u8; 17] = *b"0000000000000000\0";
 
 fn iso_chars(s: &str, max: usize) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).take(max).collect()
+    s.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .take(max)
+        .collect()
 }
 
 /// ISO 9660 level-2 style identifier ("NAME.EXT;1" for files, "NAME" for dirs).
 fn iso_id(name: &str, dir: bool, n: usize) -> Vec<u8> {
-    let sfx = if n == 0 { String::new() } else { format!("~{n}") };
+    let sfx = if n == 0 {
+        String::new()
+    } else {
+        format!("~{n}")
+    };
     if dir {
         let mut b = iso_chars(name, 31 - sfx.len());
         if b.is_empty() {
@@ -74,7 +98,11 @@ fn iso_id(name: &str, dir: bool, n: usize) -> Vec<u8> {
 }
 
 fn joliet_id(name: &str, n: usize) -> Vec<u8> {
-    let sfx: Vec<u16> = if n == 0 { vec![] } else { format!("~{n}").encode_utf16().collect() };
+    let sfx: Vec<u16> = if n == 0 {
+        vec![]
+    } else {
+        format!("~{n}").encode_utf16().collect()
+    };
     let mut u: Vec<u16> = name
         .chars()
         .map(|c| match c {
@@ -89,7 +117,11 @@ fn joliet_id(name: &str, n: usize) -> Vec<u8> {
 }
 
 fn joliet_str(s: &str, bytes: usize) -> Vec<u8> {
-    let mut v: Vec<u8> = s.encode_utf16().take(bytes / 2).flat_map(|c| c.to_be_bytes()).collect();
+    let mut v: Vec<u8> = s
+        .encode_utf16()
+        .take(bytes / 2)
+        .flat_map(|c| c.to_be_bytes())
+        .collect();
     while v.len() + 1 < bytes {
         v.extend([0x00, 0x20]);
     }
@@ -129,7 +161,13 @@ fn rr_nm(name: &str) -> Vec<Vec<u8>> {
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let mut e = vec![b'N', b'M', (5 + c.len()) as u8, 1, (i + 1 < chunks.len()) as u8];
+            let mut e = vec![
+                b'N',
+                b'M',
+                (5 + c.len()) as u8,
+                1,
+                (i + 1 < chunks.len()) as u8,
+            ];
             e.extend_from_slice(c);
             e
         })
@@ -179,9 +217,19 @@ fn rr_ce(lba: u32, off: u32, len: u32) -> Vec<u8> {
 }
 fn rr_er() -> Vec<u8> {
     let id = b"RRIP_1991A";
-    let des = b"THE ROCK RIDGE INTERCHANGE PROTOCOL PROVIDES SUPPORT FOR POSIX FILE SYSTEM SEMANTICS";
+    let des =
+        b"THE ROCK RIDGE INTERCHANGE PROTOCOL PROVIDES SUPPORT FOR POSIX FILE SYSTEM SEMANTICS";
     let src = b"PLEASE CONTACT DISC PUBLISHER FOR SPECIFICATION SOURCE.  SEE PUBLISHER IDENTIFIER IN PRIMARY VOLUME DESCRIPTOR FOR CONTACT INFORMATION.";
-    let mut e = vec![b'E', b'R', 0, 1, id.len() as u8, des.len() as u8, src.len() as u8, 1];
+    let mut e = vec![
+        b'E',
+        b'R',
+        0,
+        1,
+        id.len() as u8,
+        des.len() as u8,
+        src.len() as u8,
+        1,
+    ];
     e.extend_from_slice(id);
     e.extend_from_slice(des);
     e.extend_from_slice(src);
@@ -204,7 +252,7 @@ struct Meta {
 }
 
 fn rec_len(id_len: usize, su: usize) -> usize {
-    33 + id_len + (id_len % 2 == 0) as usize + su
+    33 + id_len + id_len.is_multiple_of(2) as usize + su
 }
 
 fn n_extents(size: u64) -> u64 {
@@ -271,7 +319,7 @@ fn rec(id: &[u8], lba: u32, len: u32, flags: u8, ts: i64, su: &[u8]) -> Vec<u8> 
     r.extend(both16(1));
     r.push(id.len() as u8);
     r.extend_from_slice(id);
-    if id.len() % 2 == 0 {
+    if id.len().is_multiple_of(2) {
         r.push(0);
     }
     r.extend_from_slice(su);
@@ -338,13 +386,18 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
         meta[d].nlink = 2 + subdirs;
         let mut ik = kids.clone();
         ik.sort_by(|a, b| meta[*a].iso_id.cmp(&meta[*b].iso_id));
-        let mut jk: Vec<_> = kids.into_iter().filter(|&c| p.nodes[c].kind != NodeKind::Symlink).collect();
+        let mut jk: Vec<_> = kids
+            .into_iter()
+            .filter(|&c| p.nodes[c].kind != NodeKind::Symlink)
+            .collect();
         jk.sort_by(|a, b| meta[*a].jol_id.cmp(&meta[*b].jol_id));
         iso_kids[d] = ik;
         jol_kids[d] = jk;
     }
     if dirs > 65535 {
-        return Err(Error::Invalid("more than 65535 directories are not supported by ISO 9660".into()));
+        return Err(Error::Invalid(
+            "more than 65535 directories are not supported by ISO 9660".into(),
+        ));
     }
 
     // 2) Rock Ridge entries and continuation areas.
@@ -367,7 +420,14 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
                     Some(m) => (default_mode & 0o170000) | (m & 0o7777),
                     None => default_mode,
                 };
-                let mut entries = vec![rr_px(mode, if node.is_dir() { meta[c].nlink } else { 1 }, c as u32), rr_tf(node.mtime)];
+                let mut entries = vec![
+                    rr_px(
+                        mode,
+                        if node.is_dir() { meta[c].nlink } else { 1 },
+                        c as u32,
+                    ),
+                    rr_tf(node.mtime),
+                ];
                 entries.extend(rr_nm(&node.name));
                 if let Some(t) = &node.link_target {
                     entries.extend(rr_sl(t));
@@ -390,7 +450,11 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
                     }
                     over.truncate(SS);
                     let off = ce_bytes.len();
-                    let start = if off % SS + over.len() > SS { off.div_ceil(SS) * SS } else { off };
+                    let start = if off % SS + over.len() > SS {
+                        off.div_ceil(SS) * SS
+                    } else {
+                        off
+                    };
                     ce_bytes.resize(start, 0);
                     ce_bytes.extend(&over);
                     meta[c].ce = ((start / SS) as u32, (start % SS) as u32);
@@ -412,26 +476,49 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
 
     // 3) directory and path table sizes
     let dir_size = |kids: &[NodeId], iso: bool, dot_su: usize| -> u64 {
-        let lens = [rec_len(1, dot_su), rec_len(1, 0)].into_iter().chain(kids.iter().flat_map(|&c| {
-            let m = &meta[c];
-            let node = &p.nodes[c];
-            let (id, su) = if iso { (m.iso_id.len(), m.su_inline.len() + if m.su_over.is_empty() { 0 } else { 28 }) } else { (m.jol_id.len(), 0) };
-            let cnt = if node.kind == NodeKind::File { n_extents(node.size) } else { 1 };
-            std::iter::repeat_n(rec_len(id, su), cnt as usize)
-        }));
+        let lens = [rec_len(1, dot_su), rec_len(1, 0)]
+            .into_iter()
+            .chain(kids.iter().flat_map(|&c| {
+                let m = &meta[c];
+                let node = &p.nodes[c];
+                let (id, su) = if iso {
+                    (
+                        m.iso_id.len(),
+                        m.su_inline.len() + if m.su_over.is_empty() { 0 } else { 28 },
+                    )
+                } else {
+                    (m.jol_id.len(), 0)
+                };
+                let cnt = if node.kind == NodeKind::File {
+                    n_extents(node.size)
+                } else {
+                    1
+                };
+                std::iter::repeat_n(rec_len(id, su), cnt as usize)
+            }));
         packed_size(lens)
     };
     let pt_size = |order: &[NodeId], iso: bool| -> u64 {
         order
             .iter()
             .map(|&d| {
-                let l = if d == ROOT { 1 } else if iso { meta[d].iso_id.len() } else { meta[d].jol_id.len() };
+                let l = if d == ROOT {
+                    1
+                } else if iso {
+                    meta[d].iso_id.len()
+                } else {
+                    meta[d].jol_id.len()
+                };
                 8 + l + l % 2
             })
             .sum::<usize>() as u64
     };
     let iso_pt = pt_size(&iso_order, true);
-    let jol_pt = if opts.joliet { pt_size(&jol_order, false) } else { 0 };
+    let jol_pt = if opts.joliet {
+        pt_size(&jol_order, false)
+    } else {
+        0
+    };
 
     let has_boot = !p.boot.is_empty();
     let mut lba: u64 = 16 + 1 + has_boot as u64 + opts.joliet as u64 + 1;
@@ -451,7 +538,11 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
     }
     let mut iso_dir = vec![(0u32, 0u64); n];
     for &d in &iso_order {
-        let sz = dir_size(&iso_kids[d], true, if d == ROOT { root_su.len() } else { 0 });
+        let sz = dir_size(
+            &iso_kids[d],
+            true,
+            if d == ROOT { root_su.len() } else { 0 },
+        );
         iso_dir[d] = (lba as u32, sz);
         lba += sz / SECTOR;
     }
@@ -507,14 +598,32 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
     pr.check()?;
 
     let ce_abs = |c: (u32, u32)| (ce_lba as u32 + c.0, c.1);
-    let lay = Layout { meta, iso_kids, jol_kids, iso_order, jol_order, iso_dir, jol_dir, root_su };
+    let lay = Layout {
+        meta,
+        iso_kids,
+        jol_kids,
+        iso_order,
+        jol_order,
+        iso_dir,
+        jol_dir,
+        root_su,
+    };
     let _ = (&lay.jol_kids, &lay.jol_order);
 
     // 5) metadata
     let mut m = vec![0u8; (data_start * SECTOR) as usize];
     let now = time::now();
     let label_iso = iso_chars(&p.volume_label, 32);
-    let root_rec = |dir: &[(u32, u64)]| rec(&[0], dir[ROOT].0, dir[ROOT].1 as u32, 2, p.nodes[ROOT].mtime, &[]);
+    let root_rec = |dir: &[(u32, u64)]| {
+        rec(
+            &[0],
+            dir[ROOT].0,
+            dir[ROOT].1 as u32,
+            2,
+            p.nodes[ROOT].mtime,
+            &[],
+        )
+    };
     {
         // PVD
         let v = &mut m[16 * SS..17 * SS];
@@ -584,18 +693,37 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
     m[ce_lba as usize * SS..][..ce_bytes.len()].copy_from_slice(&ce_bytes);
 
     // path tables
-    let write_pt = |m: &mut Vec<u8>, order: &[NodeId], dirs: &[(u32, u64)], iso: bool, l_lba: u64, m_lba: u64| {
+    let write_pt = |m: &mut Vec<u8>,
+                    order: &[NodeId],
+                    dirs: &[(u32, u64)],
+                    iso: bool,
+                    l_lba: u64,
+                    m_lba: u64| {
         let mut num = vec![0u16; n];
         let (mut lt, mut mt) = (vec![], vec![]);
         for (i, &d) in order.iter().enumerate() {
             num[d] = (i + 1) as u16;
-            let id: &[u8] = if d == ROOT { &[0] } else if iso { &lay.meta[d].iso_id } else { &lay.meta[d].jol_id };
+            let id: &[u8] = if d == ROOT {
+                &[0]
+            } else if iso {
+                &lay.meta[d].iso_id
+            } else {
+                &lay.meta[d].jol_id
+            };
             let parent = p.nodes[d].parent.map_or(1, |pp| num[pp]);
             for (t, be) in [(&mut lt, false), (&mut mt, true)] {
                 t.push(id.len() as u8);
                 t.push(0);
-                t.extend(if be { dirs[d].0.to_be_bytes() } else { dirs[d].0.to_le_bytes() });
-                t.extend(if be { parent.to_be_bytes() } else { parent.to_le_bytes() });
+                t.extend(if be {
+                    dirs[d].0.to_be_bytes()
+                } else {
+                    dirs[d].0.to_le_bytes()
+                });
+                t.extend(if be {
+                    parent.to_be_bytes()
+                } else {
+                    parent.to_le_bytes()
+                });
                 t.extend_from_slice(id);
                 if id.len() % 2 == 1 {
                     t.push(0);
@@ -626,7 +754,9 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
                 vec![rec(id, l, s as u32, 2, node.mtime, &su)]
             }
             NodeKind::Symlink => vec![rec(id, 0, 0, 0, node.mtime, &su)],
-            NodeKind::File if Some(c) == catalog_node => vec![rec(id, mm.lba, SECTOR as u32, 0, node.mtime, &su)],
+            NodeKind::File if Some(c) == catalog_node => {
+                vec![rec(id, mm.lba, SECTOR as u32, 0, node.mtime, &su)]
+            }
             NodeKind::File => {
                 let cnt = n_extents(node.size);
                 (0..cnt)
@@ -634,7 +764,11 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
                         let off = i * MAX_EXTENT;
                         let len = (node.size - off).min(MAX_EXTENT);
                         let flags = if i + 1 < cnt { 0x80 } else { 0 };
-                        let l = if node.size == 0 { 0 } else { mm.lba + (off / SECTOR) as u32 };
+                        let l = if node.size == 0 {
+                            0
+                        } else {
+                            mm.lba + (off / SECTOR) as u32
+                        };
                         rec(id, l, len as u32, flags, node.mtime, &su)
                     })
                     .collect()
@@ -642,7 +776,11 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
         }
     };
     let mut dir_data = Vec::new();
-    let emit = |dir_data: &mut Vec<u8>, order: &[NodeId], kids: &[Vec<NodeId>], dirs: &[(u32, u64)], iso: bool| {
+    let emit = |dir_data: &mut Vec<u8>,
+                order: &[NodeId],
+                kids: &[Vec<NodeId>],
+                dirs: &[(u32, u64)],
+                iso: bool| {
         for &d in order {
             let parent = p.nodes[d].parent.unwrap_or(ROOT);
             let dot_su = if iso && d == ROOT {
@@ -655,7 +793,24 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
             } else {
                 vec![]
             };
-            let mut recs = vec![rec(&[0], dirs[d].0, dirs[d].1 as u32, 2, p.nodes[d].mtime, &dot_su), rec(&[1], dirs[parent].0, dirs[parent].1 as u32, 2, p.nodes[parent].mtime, &[])];
+            let mut recs = vec![
+                rec(
+                    &[0],
+                    dirs[d].0,
+                    dirs[d].1 as u32,
+                    2,
+                    p.nodes[d].mtime,
+                    &dot_su,
+                ),
+                rec(
+                    &[1],
+                    dirs[parent].0,
+                    dirs[parent].1 as u32,
+                    2,
+                    p.nodes[parent].mtime,
+                    &[],
+                ),
+            ];
             for &c in &kids[d] {
                 recs.extend(child_recs(c, iso));
             }
@@ -664,15 +819,32 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
             debug_assert_eq!((dir_data.len() - start) as u64, dirs[d].1);
         }
     };
-    emit(&mut dir_data, &lay.iso_order, &lay.iso_kids, &lay.iso_dir, true);
+    emit(
+        &mut dir_data,
+        &lay.iso_order,
+        &lay.iso_kids,
+        &lay.iso_dir,
+        true,
+    );
     if opts.joliet {
-        emit(&mut dir_data, &lay.jol_order, &lay.jol_kids, &lay.jol_dir, false);
+        emit(
+            &mut dir_data,
+            &lay.jol_order,
+            &lay.jol_kids,
+            &lay.jol_dir,
+            false,
+        );
     }
     let first_dir = lay.iso_dir[ROOT].0 as usize * SS;
     m[first_dir..first_dir + dir_data.len()].copy_from_slice(&dir_data);
 
     // 6) write everything
-    let f = OpenOptions::new().create(true).write(true).truncate(true).open(out).at(out)?;
+    let f = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(out)
+        .at(out)?;
     f.set_len(total_bytes).at(out)?;
     write_all_at(&f, &m, 0).at(out)?;
     pr.add(m.len() as u64);
@@ -691,7 +863,9 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
     files.par_iter().try_for_each_init(
         || (OpenOptions::new().write(true).open(out), Handles::new(img)),
         |(dst, h), &fid| -> Result<()> {
-            let dst = dst.as_mut().map_err(|e| Error::Io(std::io::Error::new(e.kind(), e.to_string())))?;
+            let dst = dst
+                .as_mut()
+                .map_err(|e| Error::Io(std::io::Error::new(e.kind(), e.to_string())))?;
             let node = &p.nodes[fid];
             let at = lay.meta[fid].lba as u64 * SECTOR;
             if patch.contains(&fid) {

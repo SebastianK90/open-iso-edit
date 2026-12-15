@@ -22,10 +22,15 @@ impl Hashes {
     /// Which algorithm (if any) matches a pasted checksum.
     pub fn matches(&self, s: &str) -> Option<&'static str> {
         let s = s.trim().to_ascii_lowercase();
-        [("MD5", &self.md5), ("SHA-1", &self.sha1), ("SHA-256", &self.sha256), ("CRC32", &self.crc32)]
-            .into_iter()
-            .find(|(_, h)| **h == s)
-            .map(|(n, _)| n)
+        [
+            ("MD5", &self.md5),
+            ("SHA-1", &self.sha1),
+            ("SHA-256", &self.sha256),
+            ("CRC32", &self.crc32),
+        ]
+        .into_iter()
+        .find(|(_, h)| **h == s)
+        .map(|(n, _)| n)
     }
 }
 
@@ -57,10 +62,30 @@ pub fn hash_file(path: &Path, pr: &Progress) -> Result<Hashes> {
     let mut f = File::open(path).at(path)?;
     pr.set_total(f.metadata()?.len());
     std::thread::scope(|s| -> Result<Hashes> {
-        let (t1, md5) = worker(s, md5::Md5::new(), |h, d| h.update(d), |h| hex(&h.finalize()));
-        let (t2, sha1) = worker(s, sha1::Sha1::new(), |h, d| h.update(d), |h| hex(&h.finalize()));
-        let (t3, sha256) = worker(s, sha2::Sha256::new(), |h, d| h.update(d), |h| hex(&h.finalize()));
-        let (t4, crc) = worker(s, crc32fast::Hasher::new(), |h, d| h.update(d), |h| format!("{:08x}", h.finalize()));
+        let (t1, md5) = worker(
+            s,
+            md5::Md5::new(),
+            |h, d| h.update(d),
+            |h| hex(&h.finalize()),
+        );
+        let (t2, sha1) = worker(
+            s,
+            sha1::Sha1::new(),
+            |h, d| h.update(d),
+            |h| hex(&h.finalize()),
+        );
+        let (t3, sha256) = worker(
+            s,
+            sha2::Sha256::new(),
+            |h, d| h.update(d),
+            |h| hex(&h.finalize()),
+        );
+        let (t4, crc) = worker(
+            s,
+            crc32fast::Hasher::new(),
+            |h, d| h.update(d),
+            |h| format!("{:08x}", h.finalize()),
+        );
         let txs = [t1, t2, t3, t4];
         let res = (|| -> Result<()> {
             loop {
@@ -85,7 +110,12 @@ pub fn hash_file(path: &Path, pr: &Progress) -> Result<Hashes> {
             }
         })();
         drop(txs);
-        let h = Hashes { md5: md5.join().unwrap(), sha1: sha1.join().unwrap(), sha256: sha256.join().unwrap(), crc32: crc.join().unwrap() };
+        let h = Hashes {
+            md5: md5.join().unwrap(),
+            sha1: sha1.join().unwrap(),
+            sha256: sha256.join().unwrap(),
+            crc32: crc.join().unwrap(),
+        };
         res.map(|_| h)
     })
 }
@@ -99,8 +129,14 @@ mod tests {
         let h = super::hash_file(&d, &Default::default()).unwrap();
         assert_eq!(h.md5, "900150983cd24fb0d6963f7d28e17f72");
         assert_eq!(h.sha1, "a9993e364706816aba3e25717850c26c9cd0d89d");
-        assert_eq!(h.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            h.sha256,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_eq!(h.crc32, "352441c2");
-        assert_eq!(h.matches(" BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD "), Some("SHA-256"));
+        assert_eq!(
+            h.matches(" BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD "),
+            Some("SHA-256")
+        );
     }
 }

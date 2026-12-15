@@ -13,13 +13,22 @@ pub struct Device {
 
 #[cfg(target_os = "linux")]
 pub fn list() -> Vec<Device> {
-    let rd = |p: PathBuf| std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default();
+    let rd = |p: PathBuf| {
+        std::fs::read_to_string(p)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
     let mounts = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
     let mut out = vec![];
-    let Ok(entries) = std::fs::read_dir("/sys/block") else { return out };
+    let Ok(entries) = std::fs::read_dir("/sys/block") else {
+        return out;
+    };
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if ["loop", "ram", "zram", "sr", "dm-", "md", "nbd", "fd"].iter().any(|p| name.starts_with(p)) {
+        if ["loop", "ram", "zram", "sr", "dm-", "md", "nbd", "fd"]
+            .iter()
+            .any(|p| name.starts_with(p))
+        {
             continue;
         }
         let sys = e.path();
@@ -29,14 +38,25 @@ pub fn list() -> Vec<Device> {
         if !removable || size == 0 {
             continue;
         }
-        let model = format!("{} {}", rd(sys.join("device/vendor")), rd(sys.join("device/model"))).trim().to_string();
+        let model = format!(
+            "{} {}",
+            rd(sys.join("device/vendor")),
+            rd(sys.join("device/model"))
+        )
+        .trim()
+        .to_string();
         let dev = format!("/dev/{name}");
         let m = mounts
             .lines()
             .filter(|l| l.split(' ').next().is_some_and(|d| d.starts_with(&dev)))
             .filter_map(|l| l.split(' ').nth(1).map(|s| s.replace("\\040", " ")))
             .collect();
-        out.push(Device { path: dev.into(), model: if model.is_empty() { name } else { model }, size, mounts: m });
+        out.push(Device {
+            path: dev.into(),
+            model: if model.is_empty() { name } else { model },
+            size,
+            mounts: m,
+        });
     }
     out
 }
@@ -57,12 +77,18 @@ pub fn write_image(image: &Path, dev: &Device, verify: bool, pr: &Progress) -> R
     use std::os::fd::AsRawFd;
 
     if !dev.mounts.is_empty() {
-        return Err(Error::Invalid(format!("{} is mounted at {}. Unmount it first.", dev.path.display(), dev.mounts.join(", "))));
+        return Err(Error::Invalid(format!(
+            "{} is mounted at {}. Unmount it first.",
+            dev.path.display(),
+            dev.mounts.join(", ")
+        )));
     }
     let mut src = File::open(image)?;
     let len = src.metadata()?.len();
     if len > dev.size {
-        return Err(Error::Invalid("image is larger than the target drive".into()));
+        return Err(Error::Invalid(
+            "image is larger than the target drive".into(),
+        ));
     }
     pr.set_total(if verify { len * 2 } else { len });
     let mut out = OpenOptions::new().write(true).open(&dev.path).map_err(|e| {
@@ -108,7 +134,10 @@ pub fn write_image(image: &Path, dev: &Device, verify: bool, pr: &Progress) -> R
             a.read_exact(&mut buf[..want])?;
             b.read_exact(&mut buf2[..want])?;
             if buf[..want] != buf2[..want] {
-                return Err(Error::Invalid(format!("verification failed at byte {}", len - left)));
+                return Err(Error::Invalid(format!(
+                    "verification failed at byte {}",
+                    len - left
+                )));
             }
             left -= want as u64;
             pr.add(want as u64);
@@ -119,7 +148,9 @@ pub fn write_image(image: &Path, dev: &Device, verify: bool, pr: &Progress) -> R
 
 #[cfg(not(target_os = "linux"))]
 pub fn write_image(_image: &Path, _dev: &Device, _verify: bool, _pr: &Progress) -> Result<()> {
-    Err(Error::Invalid("writing to USB drives is only supported on Linux".into()))
+    Err(Error::Invalid(
+        "writing to USB drives is only supported on Linux".into(),
+    ))
 }
 
 #[cfg(target_os = "linux")]

@@ -2,7 +2,9 @@
 
 use crate::copy::read_exact_at;
 use crate::error::fmt;
-use crate::project::{Extent, ImageInfo, Node, NodeId, NodeKind, Project, ROOT, Source, dir_node, file_node};
+use crate::project::{
+    Extent, ImageInfo, Node, NodeId, NodeKind, Project, ROOT, Source, dir_node, file_node,
+};
 use crate::{Result, SECTOR, le16, le32, time};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -13,7 +15,10 @@ pub struct Vd {
 
 impl Vd {
     fn root(&self) -> (u64, u64) {
-        (le32(&self.raw, 156 + 2) as u64, le32(&self.raw, 156 + 10) as u64)
+        (
+            le32(&self.raw, 156 + 2) as u64,
+            le32(&self.raw, 156 + 10) as u64,
+        )
     }
 }
 
@@ -38,9 +43,14 @@ pub fn read_descriptors(f: &File) -> Result<Descriptors> {
             b"CD001" => {
                 seen_any = true;
                 match buf[0] {
-                    0 if buf[7..].starts_with(b"EL TORITO SPECIFICATION") => d.boot_catalog = Some(le32(&buf, 71)),
+                    0 if buf[7..].starts_with(b"EL TORITO SPECIFICATION") => {
+                        d.boot_catalog = Some(le32(&buf, 71))
+                    }
                     1 if d.pvd.is_none() => d.pvd = Some(Vd { raw: buf.clone() }),
-                    2 if buf[88] == 0x25 && buf[89] == 0x2F && matches!(buf[90], 0x40 | 0x43 | 0x45) => {
+                    2 if buf[88] == 0x25
+                        && buf[89] == 0x2F
+                        && matches!(buf[90], 0x40 | 0x43 | 0x45) =>
+                    {
                         d.joliet = Some(Vd { raw: buf.clone() })
                     }
                     _ => {}
@@ -63,7 +73,9 @@ pub fn read_descriptors(f: &File) -> Result<Descriptors> {
 }
 
 fn trim(b: &[u8]) -> String {
-    String::from_utf8_lossy(b).trim_end_matches([' ', '\0']).to_string()
+    String::from_utf8_lossy(b)
+        .trim_end_matches([' ', '\0'])
+        .to_string()
 }
 
 /// 17-byte "YYYYMMDDHHMMSScc" + tz.
@@ -74,7 +86,15 @@ fn dec_date(b: &[u8]) -> Option<i64> {
     if y == 0 {
         return None;
     }
-    Some(time::unix(y as i64, n(4..6)?, n(6..8)?, n(8..10)?, n(10..12)?, n(12..14)?, b[16] as i8 as i32))
+    Some(time::unix(
+        y as i64,
+        n(4..6)?,
+        n(6..8)?,
+        n(8..10)?,
+        n(10..12)?,
+        n(12..14)?,
+        b[16] as i8 as i32,
+    ))
 }
 
 /// 7-byte directory record date.
@@ -82,7 +102,15 @@ pub(crate) fn rec_date(b: &[u8]) -> i64 {
     if b[1] == 0 {
         return 0;
     }
-    time::unix(1900 + b[0] as i64, b[1] as u32, b[2].max(1) as u32, b[3] as u32, b[4] as u32, b[5] as u32, b[6] as i8 as i32)
+    time::unix(
+        1900 + b[0] as i64,
+        b[1] as u32,
+        b[2].max(1) as u32,
+        b[3] as u32,
+        b[4] as u32,
+        b[5] as u32,
+        b[6] as i8 as i32,
+    )
 }
 
 pub fn fill_info(pvd: &Vd, info: &mut ImageInfo) {
@@ -125,7 +153,7 @@ fn records(data: &[u8]) -> Vec<Rec<'_>> {
         if 33 + nl > l {
             break;
         }
-        let su_start = 33 + nl + (nl % 2 == 0) as usize;
+        let su_start = 33 + nl + nl.is_multiple_of(2) as usize;
         v.push(Rec {
             lba: le32(r, 2),
             len: le32(r, 10),
@@ -143,7 +171,9 @@ pub fn has_rock_ridge(f: &File, pvd: &Vd) -> Result<bool> {
     let (lba, _) = pvd.root();
     let mut buf = vec![0u8; SECTOR as usize];
     read_exact_at(f, &mut buf, lba * SECTOR)?;
-    Ok(records(&buf).first().is_some_and(|r| r.su.len() >= 7 && &r.su[..2] == b"SP" && r.su[4] == 0xBE && r.su[5] == 0xEF))
+    Ok(records(&buf).first().is_some_and(|r| {
+        r.su.len() >= 7 && &r.su[..2] == b"SP" && r.su[4] == 0xBE && r.su[5] == 0xEF
+    }))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,7 +224,11 @@ fn parse_susp(f: &File, su: &[u8], out: &mut RrInfo, depth: u32) -> Result<()> {
                             break;
                         }
                         if bit == 1 {
-                            out.mtime = if long { dec_date(&e[p..p + 17]) } else { Some(rec_date(&e[p..p + 7])) };
+                            out.mtime = if long {
+                                dec_date(&e[p..p + 17])
+                            } else {
+                                Some(rec_date(&e[p..p + 7]))
+                            };
                         }
                         p += sz;
                     }
@@ -225,7 +259,9 @@ fn parse_susp(f: &File, su: &[u8], out: &mut RrInfo, depth: u32) -> Result<()> {
             }
             b"CL" if len >= 12 => out.child_link = Some(le32(e, 4)),
             b"RE" => out.relocated = true,
-            b"CE" if len >= 28 => ce = Some((le32(e, 4) as u64, le32(e, 12) as u64, le32(e, 20) as usize)),
+            b"CE" if len >= 28 => {
+                ce = Some((le32(e, 4) as u64, le32(e, 12) as u64, le32(e, 20) as usize))
+            }
             b"ST" => break,
             _ => {}
         }
@@ -239,33 +275,42 @@ fn parse_susp(f: &File, su: &[u8], out: &mut RrInfo, depth: u32) -> Result<()> {
         });
     }
     if !sl.is_empty() {
-        let joined = if sl.len() > 1 && sl[0].is_empty() { format!("/{}", sl[1..].join("/")) } else { sl.join("/") };
+        let joined = if sl.len() > 1 && sl[0].is_empty() {
+            format!("/{}", sl[1..].join("/"))
+        } else {
+            sl.join("/")
+        };
         out.link = Some(match &out.link {
             Some(prev) => format!("{prev}/{joined}"),
             None => joined,
         });
     }
-    if let Some((blk, off, len)) = ce {
-        if depth < 16 && len > 0 && len <= 64 * 1024 {
-            let mut buf = vec![0u8; len];
-            read_exact_at(f, &mut buf, blk * SECTOR + off)?;
-            parse_susp(f, &buf, out, depth + 1)?;
-        }
+    if let Some((blk, off, len)) = ce
+        && depth < 16
+        && len > 0
+        && len <= 64 * 1024
+    {
+        let mut buf = vec![0u8; len];
+        read_exact_at(f, &mut buf, blk * SECTOR + off)?;
+        parse_susp(f, &buf, out, depth + 1)?;
     }
     Ok(())
 }
 
 fn decode_name(raw: &[u8], joliet: bool) -> String {
     let mut s = if joliet {
-        let u: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let u: Vec<u16> = raw
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
         String::from_utf16_lossy(&u)
     } else {
         String::from_utf8_lossy(raw).into_owned()
     };
-    if let Some(i) = s.rfind(';') {
-        if s[i + 1..].chars().all(|c| c.is_ascii_digit()) {
-            s.truncate(i);
-        }
+    if let Some(i) = s.rfind(';')
+        && s[i + 1..].chars().all(|c| c.is_ascii_digit())
+    {
+        s.truncate(i);
     }
     if s.ends_with('.') {
         s.pop();
@@ -273,7 +318,13 @@ fn decode_name(raw: &[u8], joliet: bool) -> String {
     s
 }
 
-pub fn load_tree(f: &File, vd: &Vd, names: Names, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Result<()> {
+pub fn load_tree(
+    f: &File,
+    vd: &Vd,
+    names: Names,
+    p: &mut Project,
+    lba_map: &mut HashMap<u64, NodeId>,
+) -> Result<()> {
     let (root_lba, root_len) = vd.root();
     let mut stack = vec![(ROOT, root_lba, root_len)];
     let mut seen = HashSet::new();
@@ -299,8 +350,14 @@ pub fn load_tree(f: &File, vd: &Vd, names: Names, p: &mut Project, lba_map: &mut
                     continue;
                 }
             }
-            let name = info.name.take().unwrap_or_else(|| decode_name(r.name, joliet));
-            let ext = Extent { pos: r.lba as u64 * SECTOR, len: r.len as u64 };
+            let name = info
+                .name
+                .take()
+                .unwrap_or_else(|| decode_name(r.name, joliet));
+            let ext = Extent {
+                pos: r.lba as u64 * SECTOR,
+                len: r.len as u64,
+            };
             let is_dir = r.flags & 2 != 0 || info.child_link.is_some();
             if is_dir {
                 let (clba, clen) = match info.child_link {
@@ -311,7 +368,13 @@ pub fn load_tree(f: &File, vd: &Vd, names: Names, p: &mut Project, lba_map: &mut
                     }
                     None => (r.lba as u64, r.len as u64),
                 };
-                let id = p.push(dir, Node { mode: info.mode, ..dir_node(&name, info.mtime.unwrap_or(r.date)) });
+                let id = p.push(
+                    dir,
+                    Node {
+                        mode: info.mode,
+                        ..dir_node(&name, info.mtime.unwrap_or(r.date))
+                    },
+                );
                 stack.push((id, clba, clen));
                 continue;
             }
@@ -329,9 +392,17 @@ pub fn load_tree(f: &File, vd: &Vd, names: Names, p: &mut Project, lba_map: &mut
             }
             let first = extents.first().map(|e| e.pos);
             let node = if let Some(t) = info.link {
-                Node { kind: NodeKind::Symlink, link_target: Some(t), mode: info.mode, ..file_node(&name, 0, date, Source::None) }
+                Node {
+                    kind: NodeKind::Symlink,
+                    link_target: Some(t),
+                    mode: info.mode,
+                    ..file_node(&name, 0, date, Source::None)
+                }
             } else {
-                Node { mode: info.mode, ..file_node(&name, total, date, Source::Image(extents)) }
+                Node {
+                    mode: info.mode,
+                    ..file_node(&name, total, date, Source::Image(extents))
+                }
             };
             let id = p.push(dir, node);
             if let Some(pos) = first {
