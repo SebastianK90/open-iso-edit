@@ -53,6 +53,27 @@ pub fn copy_range(
     len: u64,
     pr: &Progress,
 ) -> Result<u64> {
+    // std's copy on Windows moves 8 KiB at a time; large positional chunks are much faster.
+    #[cfg(windows)]
+    {
+        let mut buf = vec![0u8; len.min(4 << 20) as usize];
+        let mut done = 0;
+        while done < len {
+            pr.check()?;
+            let n = buf.len().min((len - done) as usize);
+            if let Err(e) = read_exact_at(src, &mut buf[..n], src_off + done) {
+                if e.kind() == io::ErrorKind::UnexpectedEof {
+                    break;
+                }
+                return Err(e.into());
+            }
+            write_all_at(dst, &buf[..n], dst_off + done)?;
+            pr.add(n as u64);
+            done += n as u64;
+        }
+        return Ok(done);
+    }
+    #[allow(unreachable_code)]
     let mut s = src;
     s.seek(SeekFrom::Start(src_off))?;
     dst.seek(SeekFrom::Start(dst_off))?;

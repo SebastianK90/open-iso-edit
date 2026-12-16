@@ -873,26 +873,36 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
         })
         .collect();
     let img = p.image.as_deref();
-    files.par_iter().try_for_each_init(
-        || (OpenOptions::new().write(true).open(out), Handles::new(img)),
-        |(dst, h), &fid| -> Result<()> {
-            let dst = dst
-                .as_mut()
-                .map_err(|e| Error::Io(std::io::Error::new(e.kind(), e.to_string())))?;
-            let node = &p.nodes[fid];
-            let at = lay.meta[fid].lba as u64 * SECTOR;
-            if patch.contains(&fid) {
-                let mut data = read_source(h, &node.source, node.size)?;
-                boot::patch_boot_info_table(&mut data, lay.meta[fid].lba);
-                write_all_at(dst, &data, at)?;
-                pr.add(node.size);
-            } else {
-                h.write_source(&node.source, node.size, dst, at, pr)?;
-            }
-            pr.add(node.size.div_ceil(SECTOR) * SECTOR - node.size);
-            Ok(())
-        },
-    )?;
+    // NTFS zero-fills everything below an out-of-order write that lands past the
+    // valid data length, which stalls parallel writers for minutes on big images.
+    // On Windows the files therefore go out one after another, in sector order.
+    let threads = if cfg!(windows) { 1 } else { 0 };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    pool.install(|| {
+        files.par_iter().try_for_each_init(
+            || (OpenOptions::new().write(true).open(out), Handles::new(img)),
+            |(dst, h), &fid| -> Result<()> {
+                let dst = dst
+                    .as_mut()
+                    .map_err(|e| Error::Io(std::io::Error::new(e.kind(), e.to_string())))?;
+                let node = &p.nodes[fid];
+                let at = lay.meta[fid].lba as u64 * SECTOR;
+                if patch.contains(&fid) {
+                    let mut data = read_source(h, &node.source, node.size)?;
+                    boot::patch_boot_info_table(&mut data, lay.meta[fid].lba);
+                    write_all_at(dst, &data, at)?;
+                    pr.add(node.size);
+                } else {
+                    h.write_source(&node.source, node.size, dst, at, pr)?;
+                }
+                pr.add(node.size.div_ceil(SECTOR) * SECTOR - node.size);
+                Ok(())
+            },
+        )
+    })?;
     for (l, d) in blobs {
         write_all_at(&f, &d, l * SECTOR)?;
         pr.add((d.len() as u64).div_ceil(SECTOR) * SECTOR);
