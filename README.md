@@ -6,7 +6,7 @@
 
 A fast, modern, open-source editor for CD/DVD/BD disc images, written in Rust.
 Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild it
-(bootable images stay bootable) and write it to a USB stick. Runs on Linux, Windows and macOS.
+(bootable images stay bootable). Runs on Linux, Windows and macOS.
 
 ![Main window](docs/screenshots/main-en.png)
 
@@ -19,7 +19,6 @@ Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild 
 | **Create** | New ISO from a folder or from scratch; writes ISO 9660 + Joliet + Rock Ridge, multi-extent files > 4 GB, boot info table patching (isolinux/GRUB) |
 | **Extract** | Selection, folders or the whole image; parallel, keeps timestamps, permissions and symlinks |
 | **Verify** | MD5, SHA-1, SHA-256 and CRC32 in a single pass; paste a published checksum to compare |
-| **USB** | Write an image raw to a removable drive with optional read-back verification (Linux) |
 | **UI** | Dark theme, folder tree, sortable file list, recursive search, progress with throughput and ETA, cancel anytime, English and German UI |
 
 Keyboard: `Ctrl+O` open · `Ctrl+N` new · `Ctrl+S` save ISO · `Ctrl+E` extract · `Del` delete · `F2` rename · `Backspace` up · `Ctrl+A` select all.
@@ -64,13 +63,11 @@ cargo build --release
 ```
 
 Linux: file dialogs use the XDG desktop portal (present on GNOME, KDE and most desktops).
-Writing to USB: if your user cannot write the drive, the app asks for the administrator
-password (polkit/`pkexec`) and runs only a small write helper as root, never the GUI.
 
 ## Project layout
 
 ```
-crates/isocore   engine: readers (ISO 9660/Joliet/RR, UDF), writer, El Torito, extract, hash, USB
+crates/isocore   engine: readers (ISO 9660/Joliet/RR, UDF), writer, El Torito, extract, hash
 crates/app       egui desktop app (theme, i18n, UI, CPU renderer in soft.rs)
 ```
 

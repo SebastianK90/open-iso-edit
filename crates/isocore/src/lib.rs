@@ -2,7 +2,7 @@
 //!
 //! * Reading: ISO 9660 (incl. multi-extent files), Joliet, Rock Ridge, UDF 1.02–2.60, El Torito.
 //! * Writing: ISO 9660 + Joliet + Rock Ridge, El Torito boot entries preserved/added.
-//! * Tools: parallel extraction, single-pass multi-hash, raw write to block devices.
+//! * Tools: parallel extraction, single-pass multi-hash.
 //!
 //! All heavy operations report through a shared [`Progress`] and can be cancelled.
 
@@ -16,7 +16,6 @@ pub mod project;
 pub mod time;
 pub mod udf;
 mod udfw;
-pub mod usb;
 pub mod writer;
 
 pub use error::{Error, Result};
