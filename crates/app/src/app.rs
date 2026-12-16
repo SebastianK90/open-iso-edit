@@ -27,7 +27,6 @@ enum Done {
     Saved(Box<Project>, PathBuf, u64),
     Extracted(u64, PathBuf),
     Hashed(Hashes, PathBuf),
-    UsbWritten,
     Failed(String),
     Cancelled,
 }
@@ -61,15 +60,6 @@ fn spawn(
     }
 }
 
-/// Binary to run as the root write helper: inside an AppImage the running exe sits on a
-/// user-only FUSE mount that root cannot read, so use the AppImage file itself.
-fn helper_exe() -> PathBuf {
-    std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
-        .unwrap_or_else(|| "open-iso-edit".into())
-}
-
 fn fail(e: isocore::Error) -> Done {
     match e {
         isocore::Error::Cancelled => Done::Cancelled,
@@ -95,13 +85,6 @@ enum Dialog {
         file: PathBuf,
         hashes: Hashes,
         compare: String,
-    },
-    Usb {
-        image: PathBuf,
-        devices: Vec<isocore::usb::Device>,
-        sel: Option<usize>,
-        verify: bool,
-        armed: bool,
     },
     Confirm(Pending),
     About,
@@ -338,28 +321,6 @@ impl App {
         ));
     }
 
-    fn open_usb(&mut self) {
-        let image = self.file.clone().or_else(|| {
-            rfd::FileDialog::new()
-                .set_title(tr!(
-                    self.lang,
-                    "Choose image to write",
-                    "Abbild zum Schreiben wählen"
-                ))
-                .add_filter("Image", &["iso", "img"])
-                .pick_file()
-        });
-        if let Some(image) = image {
-            self.dialog = Dialog::Usb {
-                image,
-                devices: isocore::usb::list(),
-                sel: None,
-                verify: true,
-                armed: false,
-            };
-        }
-    }
-
     fn add_paths(&mut self, paths: Vec<PathBuf>) {
         if self.project.is_none() {
             self.set_project(Project::new(), None);
@@ -437,14 +398,6 @@ impl App {
                     compare: String::new(),
                 }
             }
-            Done::UsbWritten => self.toast(
-                tr!(
-                    l,
-                    "Image written to USB drive",
-                    "Abbild auf USB-Laufwerk geschrieben"
-                ),
-                green(),
-            ),
             Done::Failed(e) => self.toast(e, red()),
             Done::Cancelled => self.toast(tr!(l, "Cancelled", "Abgebrochen"), amber()),
         }
@@ -938,18 +891,6 @@ impl App {
                         tight,
                     ) {
                         self.hash(&ctx);
-                    }
-                    if isocore::usb::SUPPORTED
-                        && Self::tool_c(
-                            ui,
-                            ic::USB,
-                            tr!(l, "Write to USB", "Auf USB schreiben"),
-                            idle,
-                            "",
-                            tight,
-                        )
-                    {
-                        self.open_usb();
                     }
                     if has {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1969,7 +1910,6 @@ impl App {
         let l = self.lang;
         let mut close = false;
         let mut next: Option<Pending> = None;
-        let mut start_usb: Option<(PathBuf, isocore::usb::Device, bool)> = None;
         match &mut self.dialog {
             Dialog::None => return,
             Dialog::NewFolder(_) | Dialog::Rename(..) => {
@@ -2119,136 +2059,6 @@ impl App {
                 });
                 close |= r.should_close();
             }
-            Dialog::Usb {
-                image,
-                devices,
-                sel,
-                verify,
-                armed,
-            } => {
-                let r = egui::Modal::new(egui::Id::unique("usb")).show(ctx, |ui| {
-                    ui.set_width(560.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(ic::USB).size(22.0).color(cyan()));
-                        ui.heading(tr!(
-                            l,
-                            "Write image to USB drive",
-                            "Abbild auf USB-Laufwerk schreiben"
-                        ));
-                    });
-                    ui.label(RichText::new(image.display().to_string()).color(weak()));
-                    ui.add_space(10.0);
-                    if devices.is_empty() {
-                        ui.label(
-                            RichText::new(tr!(
-                                l,
-                                "No removable drives found. Plug one in and refresh.",
-                                "Keine Wechseldatenträger gefunden. Einstecken und aktualisieren."
-                            ))
-                            .color(weak()),
-                        );
-                    }
-                    for (i, d) in devices.iter().enumerate() {
-                        let txt = format!(
-                            "{}  {}   {}   {}",
-                            ic::HARD_DRIVES,
-                            d.model,
-                            human_size(d.size),
-                            d.path.display()
-                        );
-                        if ui
-                            .add(
-                                egui::Button::selectable(*sel == Some(i), txt)
-                                    .min_size(vec2(ui.available_width(), 34.0)),
-                            )
-                            .clicked()
-                        {
-                            *sel = Some(i);
-                            *armed = false;
-                        }
-                        if !d.mounts.is_empty() {
-                            ui.label(
-                                RichText::new(format!(
-                                    "   {} {}",
-                                    tr!(l, "mounted at", "eingehängt unter"),
-                                    d.mounts.join(", ")
-                                ))
-                                .size(12.0)
-                                .color(amber()),
-                            );
-                        }
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .button(format!(
-                                "{}  {}",
-                                ic::ARROW_CLOCKWISE,
-                                tr!(l, "Refresh", "Aktualisieren")
-                            ))
-                            .clicked()
-                        {
-                            *devices = isocore::usb::list();
-                            *sel = None;
-                            *armed = false;
-                        }
-                        ui.checkbox(
-                            verify,
-                            tr!(l, "Verify after writing", "Nach dem Schreiben prüfen"),
-                        );
-                    });
-                    ui.add_space(8.0);
-                    egui::Frame::new()
-                        .fill(red().gamma_multiply(0.1))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::same(10))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}  {}",
-                                    ic::WARNING,
-                                    tr!(
-                                        l,
-                                        "All data on the selected drive will be erased.",
-                                        "Alle Daten auf dem gewählten Laufwerk werden gelöscht."
-                                    )
-                                ))
-                                .color(red()),
-                            );
-                        });
-                    ui.add_space(10.0);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let label = if *armed {
-                            tr!(
-                                l,
-                                "Click again to erase & write",
-                                "Nochmal klicken: löschen & schreiben"
-                            )
-                        } else {
-                            tr!(l, "Write", "Schreiben")
-                        };
-                        if ui
-                            .add_enabled(
-                                sel.is_some(),
-                                egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                                    .fill(if *armed { red() } else { violet() }),
-                            )
-                            .clicked()
-                        {
-                            if *armed {
-                                start_usb =
-                                    Some((image.clone(), devices[sel.unwrap()].clone(), *verify));
-                            } else {
-                                *armed = true;
-                            }
-                        }
-                        if ui.button(tr!(l, "Cancel", "Abbrechen")).clicked() {
-                            close = true;
-                        }
-                    });
-                });
-                close |= r.should_close();
-            }
             Dialog::Confirm(_) => {
                 let mut choice = None;
                 let r = egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
@@ -2342,27 +2152,6 @@ impl App {
         }
         if close {
             self.dialog = Dialog::None;
-        }
-        if let Some((image, dev, verify)) = start_usb {
-            self.dialog = Dialog::None;
-            let label = [
-                format!("Writing to {}", dev.path.display()),
-                format!("Schreibe auf {}", dev.path.display()),
-            ];
-            self.job = Some(spawn(
-                label,
-                ctx,
-                move |pr| match isocore::usb::write_image_privileged(
-                    &helper_exe(),
-                    &image,
-                    &dev,
-                    verify,
-                    pr,
-                ) {
-                    Ok(()) => Done::UsbWritten,
-                    Err(e) => fail(e),
-                },
-            ));
         }
         if let Some(p) = next {
             self.run_pending(p, ctx);
