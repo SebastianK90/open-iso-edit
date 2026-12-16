@@ -15,6 +15,7 @@ pub mod iso9660;
 pub mod project;
 pub mod time;
 pub mod udf;
+mod udfw;
 pub mod usb;
 pub mod writer;
 
