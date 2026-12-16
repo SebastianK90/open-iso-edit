@@ -64,8 +64,8 @@ cargo build --release
 ```
 
 Linux: file dialogs use the XDG desktop portal (present on GNOME, KDE and most desktops).
-Writing to USB needs permission to write the block device, e.g. run with `pkexec` or add your
-user to the `disk` group.
+Writing to USB: if your user cannot write the drive, the app asks for the administrator
+password (polkit/`pkexec`) and runs only a small write helper as root, never the GUI.
 
 ## Project layout
 
@@ -76,6 +76,10 @@ crates/app       egui desktop app (theme, i18n, UI, CPU renderer in soft.rs)
 
 Tests: `cargo test --workspace` (round trips, boot entries, and interop with `xorriso` when installed).
 Images built by open-iso-edit boot isolinux in QEMU just like images made with xorriso.
+
+Fuzzing (nightly + `cargo install cargo-fuzz`, seeds need `xorriso` and `udftools`):
+`fuzz/seeds.sh && cd fuzz && cargo +nightly fuzz run open_image`. CI fuzzes weekly and runs
+`cargo audit` daily.
 
 ## Limitations
 

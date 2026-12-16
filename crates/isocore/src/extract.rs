@@ -22,7 +22,33 @@ fn safe_name(n: &str) -> String {
         .collect();
     match s.as_str() {
         "" | "." | ".." => "_".into(),
+        _ if cfg!(windows) => windows_name(s),
         _ => s,
+    }
+}
+
+/// Windows maps CON, NUL, COM1, LPT1… (with any extension) to devices and drops
+/// trailing dots and spaces: prefix such names so we create an ordinary file.
+fn windows_name(s: String) -> String {
+    let stem = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let numbered = |p: &str| {
+        stem.strip_prefix(p)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    };
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT");
+    if device || s.ends_with(['.', ' ']) {
+        format!("_{}", s.trim_end_matches(['.', ' ']))
+    } else {
+        s
     }
 }
 
@@ -110,6 +136,18 @@ mod tests {
     fn traversal_blocked() {
         assert_eq!(super::safe_name(".."), "_");
         assert_eq!(super::safe_name("../etc"), ".._etc");
+    }
+
+    #[test]
+    fn windows_device_names() {
+        use super::windows_name as w;
+        for n in ["CON", "nul.txt", "Com1", "LPT9.tar.gz", "aux .log", "COM¹"] {
+            assert!(w(n.into()).starts_with('_'), "{n}");
+        }
+        assert_eq!(w("dots...".into()), "_dots");
+        for n in ["CONFIG", "COM10", "console.txt", "LPT", "nullable", "a.b"] {
+            assert_eq!(w(n.into()), n);
+        }
     }
 
     #[cfg(unix)]
