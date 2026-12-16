@@ -674,6 +674,11 @@ impl App {
                         theme::chip(ui, tr!(self.lang, "unsaved", "ungespeichert"), amber());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                                .size(11.5)
+                                .color(weak()),
+                        );
                         if ui
                             .add(egui::Button::new(RichText::new(ic::INFO).size(18.0)).frame(false))
                             .on_hover_text(tr!(self.lang, "About", "Über"))
