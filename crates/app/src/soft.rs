@@ -86,6 +86,19 @@ impl<F: FnMut(&mut egui::Ui)> ApplicationHandler<Instant> for Host<F> {
             ]);
         }
         let window = Rc::new(egui_winit::create_window(&self.ctx, el, &builder).expect("window"));
+        #[cfg(windows)]
+        {
+            // Load the hand-rendered sizes from the embedded .ico: Windows scales a
+            // single bitmap down to 16 px without filtering, which looks jagged.
+            use winit::platform::windows::{IconExtWindows, WindowExtWindows};
+            use winit::window::Icon;
+            let px = |n: f64| {
+                let n = (n * window.scale_factor()).round() as u32;
+                Some(winit::dpi::PhysicalSize::new(n, n))
+            };
+            window.set_window_icon(Icon::from_resource(1, px(16.0)).ok());
+            window.set_taskbar_icon(Icon::from_resource(1, px(32.0)).ok());
+        }
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("surface");
         let state = egui_winit::State::new(
