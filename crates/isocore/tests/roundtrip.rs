@@ -186,3 +186,42 @@ fn xorriso_interop() {
     same_tree(&d.join("src"), &d.join("b"));
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// Without Rock Ridge the UDF bridge is the tree that gets loaded: it must match the source.
+#[test]
+fn udf_bridge() {
+    let d = tmp("udf");
+    let src = d.join("src");
+    for (p, data) in [
+        ("efi/microsoft/boot/bcd", vec![7u8; 32768]),
+        ("Ünïcödé/日本語.txt", b"unicode".to_vec()),
+        ("empty", vec![]),
+        (
+            "big.bin",
+            (0..3_000_000u32).map(|i| (i * 7) as u8).collect(),
+        ),
+    ] {
+        let p = src.join(p);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    }
+    let p = Project::from_folder(&src).unwrap();
+    let iso = d.join("out.iso");
+    let opts = writer::WriteOptions {
+        rock_ridge: false,
+        ..Default::default()
+    };
+    writer::write_iso(&p, &iso, opts, &Progress::default()).unwrap();
+    let q = Project::open(&iso).unwrap();
+    assert_eq!(q.info.tree_source, "UDF 1.02");
+    extract::extract(&q, &[ROOT], &d.join("x"), &Progress::default()).unwrap();
+    same_tree(&src, &d.join("x"));
+    if Command::new("udfinfo").arg("--help").output().is_ok() {
+        let out = Command::new("udfinfo").arg(&iso).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

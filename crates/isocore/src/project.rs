@@ -171,8 +171,13 @@ impl Project {
         let mut lba_map = HashMap::new();
 
         // Prefer UDF when present: on many images (e.g. Windows installers) the
-        // ISO 9660 tree is only a stub.
-        if vds.udf {
+        // ISO 9660 tree is only a stub. A Rock Ridge tree wins: it keeps POSIX
+        // modes and symlinks that a UDF bridge leaves out.
+        let rr = match &vds.pvd {
+            Some(pvd) => iso9660::has_rock_ridge(&f, pvd)?,
+            None => false,
+        };
+        if vds.udf && !rr {
             match udf::load(&f, &mut p, &mut lba_map) {
                 Ok(ver) => {
                     p.info.filesystems.push(format!("UDF {ver}"));
@@ -182,13 +187,15 @@ impl Project {
                 Err(e) => p.info.filesystems.push(format!("UDF (unreadable: {e})")),
             }
         }
+        if vds.udf && rr {
+            p.info.filesystems.push("UDF".into());
+        }
         if let Some(pvd) = &vds.pvd {
             iso9660::fill_info(pvd, &mut p.info);
             p.info.filesystems.insert(0, "ISO 9660".into());
             if vds.joliet.is_some() {
                 p.info.filesystems.insert(1, "Joliet".into());
             }
-            let rr = iso9660::has_rock_ridge(&f, pvd)?;
             if rr {
                 p.info.filesystems.insert(1, "Rock Ridge".into());
             }

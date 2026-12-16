@@ -1,4 +1,4 @@
-//! ISO 9660 (level 3) + Joliet + Rock Ridge (RRIP 1.12) writer.
+//! ISO 9660 (level 3) + Joliet + Rock Ridge (RRIP 1.12) + UDF 1.02 bridge writer.
 //!
 //! Layout is computed up front, then metadata is written in one go and file
 //! data is copied in parallel with positional writes (in-kernel copies where possible).
@@ -7,7 +7,7 @@ use crate::boot::{self, BootImage};
 use crate::copy::{Handles, read_source, write_all_at};
 use crate::error::PathCtx;
 use crate::project::{NodeId, NodeKind, Project, ROOT, Source};
-use crate::{Error, Progress, Result, SECTOR, time};
+use crate::{Error, Progress, Result, SECTOR, time, udfw};
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::fs::OpenOptions;
@@ -521,7 +521,11 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
     };
 
     let has_boot = !p.boot.is_empty();
-    let mut lba: u64 = 16 + 1 + has_boot as u64 + opts.joliet as u64 + 1;
+    // ISO descriptors, then the UDF recognition sequence; data starts after the UDF volume area.
+    let vrs = 16 + 1 + has_boot as usize + opts.joliet as usize + 1;
+    // UDF file set and file entries first: some readers expect the file set at partition block 0.
+    let udf = udfw::plan(p, 0);
+    let mut lba = udfw::PART_START + udf.blocks;
     let catalog_lba = lba;
     lba += has_boot as u64;
     let ce_lba = lba;
@@ -592,7 +596,8 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
             }
         }
     }
-    let total_sectors = lba;
+    let last = lba; // second UDF anchor
+    let total_sectors = lba + 1;
     let total_bytes = total_sectors * SECTOR;
     pr.set_total(total_bytes);
     pr.check()?;
@@ -837,6 +842,14 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
     }
     let first_dir = lay.iso_dir[ROOT].0 as usize * SS;
     m[first_dir..first_dir + dir_data.len()].copy_from_slice(&dir_data);
+    let anchor = udfw::write(p, &udf, &mut m, vrs, 0, last, now, |id| {
+        let size = if Some(id) == catalog_node {
+            SECTOR
+        } else {
+            p.nodes[id].size
+        };
+        (lay.meta[id].lba, size)
+    });
 
     // 6) write everything
     let f = OpenOptions::new()
@@ -860,30 +873,42 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
         })
         .collect();
     let img = p.image.as_deref();
-    files.par_iter().try_for_each_init(
-        || (OpenOptions::new().write(true).open(out), Handles::new(img)),
-        |(dst, h), &fid| -> Result<()> {
-            let dst = dst
-                .as_mut()
-                .map_err(|e| Error::Io(std::io::Error::new(e.kind(), e.to_string())))?;
-            let node = &p.nodes[fid];
-            let at = lay.meta[fid].lba as u64 * SECTOR;
-            if patch.contains(&fid) {
-                let mut data = read_source(h, &node.source, node.size)?;
-                boot::patch_boot_info_table(&mut data, lay.meta[fid].lba);
-                write_all_at(dst, &data, at)?;
-                pr.add(node.size);
-            } else {
-                h.write_source(&node.source, node.size, dst, at, pr)?;
-            }
-            pr.add(node.size.div_ceil(SECTOR) * SECTOR - node.size);
-            Ok(())
-        },
-    )?;
+    // NTFS zero-fills everything below an out-of-order write that lands past the
+    // valid data length, which stalls parallel writers for minutes on big images.
+    // On Windows the files therefore go out one after another, in sector order.
+    let threads = if cfg!(windows) { 1 } else { 0 };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+    pool.install(|| {
+        files.par_iter().try_for_each_init(
+            || (OpenOptions::new().write(true).open(out), Handles::new(img)),
+            |(dst, h), &fid| -> Result<()> {
+                let dst = dst
+                    .as_mut()
+                    .map_err(|e| Error::Io(std::io::Error::new(e.kind(), e.to_string())))?;
+                let node = &p.nodes[fid];
+                let at = lay.meta[fid].lba as u64 * SECTOR;
+                if patch.contains(&fid) {
+                    let mut data = read_source(h, &node.source, node.size)?;
+                    boot::patch_boot_info_table(&mut data, lay.meta[fid].lba);
+                    write_all_at(dst, &data, at)?;
+                    pr.add(node.size);
+                } else {
+                    h.write_source(&node.source, node.size, dst, at, pr)?;
+                }
+                pr.add(node.size.div_ceil(SECTOR) * SECTOR - node.size);
+                Ok(())
+            },
+        )
+    })?;
     for (l, d) in blobs {
         write_all_at(&f, &d, l * SECTOR)?;
         pr.add((d.len() as u64).div_ceil(SECTOR) * SECTOR);
     }
+    write_all_at(&f, &anchor, last * SECTOR)?;
+    pr.add(SECTOR);
     let _ = Source::None;
     Ok(total_bytes)
 }
