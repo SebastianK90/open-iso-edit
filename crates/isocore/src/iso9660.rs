@@ -3,7 +3,7 @@
 use crate::copy::read_exact_at;
 use crate::error::fmt;
 use crate::project::{
-    Extent, ImageInfo, Node, NodeId, NodeKind, Project, ROOT, Source, dir_node, file_node,
+    Budget, Extent, ImageInfo, Node, NodeId, NodeKind, Project, ROOT, Source, dir_node, file_node,
 };
 use crate::{Result, SECTOR, le16, le32, time};
 use std::collections::{HashMap, HashSet};
@@ -193,7 +193,14 @@ struct RrInfo {
     relocated: bool,
 }
 
-fn parse_susp(f: &File, su: &[u8], out: &mut RrInfo, depth: u32) -> Result<()> {
+fn parse_susp(
+    f: &File,
+    su: &[u8],
+    out: &mut RrInfo,
+    depth: u32,
+    budget: &mut Budget,
+    p: &Project,
+) -> Result<()> {
     let mut nm: Vec<u8> = vec![];
     let mut sl: Vec<String> = vec![];
     let mut sl_cur = String::new();
@@ -290,9 +297,10 @@ fn parse_susp(f: &File, su: &[u8], out: &mut RrInfo, depth: u32) -> Result<()> {
         && len > 0
         && len <= 64 * 1024
     {
+        budget.spend(len as u64, p)?;
         let mut buf = vec![0u8; len];
         read_exact_at(f, &mut buf, blk * SECTOR + off)?;
-        parse_susp(f, &buf, out, depth + 1)?;
+        parse_susp(f, &buf, out, depth + 1, budget, p)?;
     }
     Ok(())
 }
@@ -330,12 +338,14 @@ pub fn load_tree(
     let (root_lba, root_len) = vd.root();
     let mut stack = vec![(ROOT, root_lba, root_len)];
     let mut seen = HashSet::new();
+    let mut budget = Budget::new();
     let joliet = names == Names::Joliet;
     let rr = names == Names::RockRidge;
     while let Some((dir, lba, len)) = stack.pop() {
         if !seen.insert(lba) || len > 256 << 20 {
             continue;
         }
+        budget.spend(len, p)?;
         let mut data = vec![0u8; len as usize];
         read_exact_at(f, &mut data, lba * SECTOR)?;
         let recs = records(&data);
@@ -345,9 +355,10 @@ pub fn load_tree(
             if r.name.len() == 1 && r.name[0] <= 1 {
                 continue;
             }
+            budget.spend(0, p)?;
             let mut info = RrInfo::default();
             if rr {
-                parse_susp(f, r.su, &mut info, 0)?;
+                parse_susp(f, r.su, &mut info, 0, &mut budget, p)?;
                 if info.relocated {
                     continue;
                 }
