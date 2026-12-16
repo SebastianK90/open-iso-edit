@@ -1,0 +1,22 @@
+[package]
+name = "isocore-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+isocore = { path = "../crates/isocore" }
+
+# Not part of the main workspace: needs nightly and cargo-fuzz.
+[workspace]
+
+[[bin]]
+name = "open_image"
+path = "fuzz_targets/open_image.rs"
+test = false
+doc = false
+bench = false

@@ -61,6 +61,15 @@ fn spawn(
     }
 }
 
+/// Binary to run as the root write helper: inside an AppImage the running exe sits on a
+/// user-only FUSE mount that root cannot read, so use the AppImage file itself.
+fn helper_exe() -> PathBuf {
+    std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .unwrap_or_else(|| "open-iso-edit".into())
+}
+
 fn fail(e: isocore::Error) -> Done {
     match e {
         isocore::Error::Cancelled => Done::Cancelled,
@@ -2338,7 +2347,13 @@ impl App {
             self.job = Some(spawn(
                 label,
                 ctx,
-                move |pr| match isocore::usb::write_image(&image, &dev, verify, pr) {
+                move |pr| match isocore::usb::write_image_privileged(
+                    &helper_exe(),
+                    &image,
+                    &dev,
+                    verify,
+                    pr,
+                ) {
                     Ok(()) => Done::UsbWritten,
                     Err(e) => fail(e),
                 },
