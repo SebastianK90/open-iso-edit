@@ -262,20 +262,23 @@ pub fn gradient(painter: &egui::Painter, rect: egui::Rect, a: Color32, b: Color3
     painter.add(m);
 }
 
-/// The app logo, drawn from the same pixels as the window/exe icon.
+/// The app logo, drawn from the same artwork as the window/exe icon. The texture is
+/// rendered at the exact on-screen pixel size and pixel-aligned, so the ring stays smooth.
 pub fn logo(painter: &egui::Painter, c: egui::Pos2, r: f32) {
     let ctx = painter.ctx();
-    let id = egui::Id::unique("app-logo");
+    let ppp = ctx.pixels_per_point();
+    let n = ((2.0 * r * ppp).round() as usize).clamp(8, 512);
+    let id = egui::Id::unique(("app-logo", n));
     let tex = ctx
         .data(|d| d.get_temp::<egui::TextureHandle>(id))
         .unwrap_or_else(|| {
-            let n = 256;
             let img = egui::ColorImage::from_rgba_unmultiplied([n, n], &icon_rgba(n));
-            let t = ctx.load_texture("app-logo", img, egui::TextureOptions::LINEAR);
+            let t = ctx.load_texture("app-logo", img, egui::TextureOptions::NEAREST);
             ctx.data_mut(|d| d.insert_temp(id, t.clone()));
             t
         });
-    let rect = egui::Rect::from_center_size(c, egui::vec2(2.0 * r, 2.0 * r));
+    let min = ((c.to_vec2() * ppp - egui::vec2(n as f32, n as f32) / 2.0).round() / ppp).to_pos2();
+    let rect = egui::Rect::from_min_size(min, egui::vec2(n as f32, n as f32) / ppp);
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     painter.image(tex.id(), rect, uv, Color32::WHITE);
 }
@@ -317,21 +320,21 @@ pub fn icon() -> egui::IconData {
 }
 
 /// The app icon: a violet-to-cyan disc ring with a centre dot, nothing else.
-/// RGBA (straight alpha), `n`×`n`, 4×4 supersampled for smooth edges.
+/// RGBA (straight alpha), `n`×`n`, 8×8 supersampled for smooth edges.
 pub fn icon_rgba(n: usize) -> Vec<u8> {
     let (violet, cyan) = ([0x8Bu8, 0x5C, 0xF6], [0x22u8, 0xD3, 0xEE]);
     let mut out = vec![0u8; n * n * 4];
     let c = n as f32 / 2.0;
     for y in 0..n {
         for x in 0..n {
-            let mut cover = 0.0;
-            for sy in 0..4 {
-                for sx in 0..4 {
-                    let dx = x as f32 + (sx as f32 + 0.5) / 4.0 - c;
-                    let dy = y as f32 + (sy as f32 + 0.5) / 4.0 - c;
+            let mut cover = 0.0f32;
+            for sy in 0..8 {
+                for sx in 0..8 {
+                    let dx = x as f32 + (sx as f32 + 0.5) / 8.0 - c;
+                    let dy = y as f32 + (sy as f32 + 0.5) / 8.0 - c;
                     let d = (dx * dx + dy * dy).sqrt() / c;
                     if (0.58..=0.96).contains(&d) || d <= 0.24 {
-                        cover += 1.0 / 16.0;
+                        cover += 1.0 / 64.0;
                     }
                 }
             }
@@ -341,7 +344,7 @@ pub fn icon_rgba(n: usize) -> Vec<u8> {
             for i in 0..3 {
                 px[i] = (violet[i] as f32 * (1.0 - t) + cyan[i] as f32 * t) as u8;
             }
-            px[3] = (cover * 255.0) as u8;
+            px[3] = (cover * 255.0).round() as u8;
         }
     }
     out
