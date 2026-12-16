@@ -75,7 +75,18 @@ pub fn write_image(image: &Path, dev: &Device, verify: bool, pr: &Progress) -> R
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
 
+    // The list may be minutes old: the stick could have been swapped or mounted since.
+    let dev = &list()
+        .into_iter()
+        .find(|d| d.path == dev.path && d.size == dev.size && d.model == dev.model)
+        .ok_or_else(|| {
+            Error::Invalid(format!(
+                "{} is no longer the selected drive. Refresh the list.",
+                dev.path.display()
+            ))
+        })?;
     if !dev.mounts.is_empty() {
         return Err(Error::Invalid(format!(
             "{} is mounted at {}. Unmount it first.",
@@ -91,8 +102,19 @@ pub fn write_image(image: &Path, dev: &Device, verify: bool, pr: &Progress) -> R
         ));
     }
     pr.set_total(if verify { len * 2 } else { len });
-    let mut out = OpenOptions::new().write(true).open(&dev.path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::PermissionDenied {
+    // O_EXCL on a block device: the kernel refuses (EBUSY) while any partition is
+    // mounted, used as swap or held by LVM/LUKS/RAID, which /proc/mounts misses.
+    let mut out = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_EXCL)
+        .open(&dev.path)
+        .map_err(|e| {
+        if e.raw_os_error() == Some(libc::EBUSY) {
+            Error::Invalid(format!(
+                "{} is in use (mounted, swap, LVM or encrypted volume). Release it first.",
+                dev.path.display()
+            ))
+        } else if e.kind() == std::io::ErrorKind::PermissionDenied {
             Error::Invalid(format!(
                 "No permission to write {}. Start the app with `pkexec open-iso-edit` or add your user to the `disk` group.",
                 dev.path.display()

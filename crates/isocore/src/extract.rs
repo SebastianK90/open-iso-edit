@@ -26,6 +26,14 @@ fn safe_name(n: &str) -> String {
     }
 }
 
+/// A symlink left at `path` (e.g. by an earlier extraction of a crafted image)
+/// would redirect our write outside `dest`: replace it instead of following it.
+fn unlink_symlink(path: &Path) {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// Extract `ids` (files or whole directories) into `dest`. Returns bytes written.
 pub fn extract(p: &Project, ids: &[NodeId], dest: &Path, pr: &Progress) -> Result<u64> {
     fs::create_dir_all(dest).at(dest)?;
@@ -48,6 +56,7 @@ pub fn extract(p: &Project, ids: &[NodeId], dest: &Path, pr: &Progress) -> Resul
         let n = &p.nodes[id];
         match n.kind {
             NodeKind::Dir => {
+                unlink_symlink(&path);
                 fs::create_dir_all(&path).at(&path)?;
                 for &c in &n.children {
                     stack.push((c, path.join(safe_name(&p.nodes[c].name))));
@@ -67,6 +76,7 @@ pub fn extract(p: &Project, ids: &[NodeId], dest: &Path, pr: &Progress) -> Resul
         |h, (id, path)| -> Result<()> {
             pr.check()?;
             let n = &p.nodes[*id];
+            unlink_symlink(path);
             let mut f = File::create(path).at(path)?;
             f.set_len(n.size).at(path)?;
             h.write_source(&n.source, n.size, &mut f, 0, pr)?;
@@ -78,7 +88,7 @@ pub fn extract(p: &Project, ids: &[NodeId], dest: &Path, pr: &Progress) -> Resul
             #[cfg(unix)]
             if let Some(m) = n.mode {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = f.set_permissions(fs::Permissions::from_mode((m & 0o7777) | 0o200));
+                let _ = f.set_permissions(fs::Permissions::from_mode((m & 0o777) | 0o200));
             }
             Ok(())
         },
@@ -100,5 +110,31 @@ mod tests {
     fn traversal_blocked() {
         assert_eq!(super::safe_name(".."), "_");
         assert_eq!(super::safe_name("../etc"), ".._etc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_write_through_symlink_and_no_setuid() {
+        use crate::project::{Node, Project, ROOT, Source, file_node};
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("extract-sym-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        std::fs::write(d.join("victim"), b"keep").unwrap();
+        std::os::unix::fs::symlink(d.join("victim"), d.join("out/f")).unwrap();
+        let mut p = Project::new();
+        let src = Source::Bytes(std::sync::Arc::from(&b"evil"[..]));
+        let id = p.push(
+            ROOT,
+            Node {
+                mode: Some(0o104755),
+                ..file_node("f", 4, 0, src)
+            },
+        );
+        super::extract(&p, &[id], &d.join("out"), &crate::Progress::default()).unwrap();
+        assert_eq!(std::fs::read(d.join("victim")).unwrap(), b"keep");
+        let m = std::fs::symlink_metadata(d.join("out/f")).unwrap();
+        assert!(m.is_file());
+        assert_eq!(m.permissions().mode() & 0o7777, 0o755);
     }
 }

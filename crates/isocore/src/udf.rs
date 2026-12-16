@@ -3,7 +3,7 @@
 use crate::copy::read_exact_at;
 use crate::error::fmt;
 use crate::project::{
-    Extent, Node, NodeId, NodeKind, Project, ROOT, SPARSE, Source, dir_node, file_node,
+    Budget, Extent, Node, NodeId, NodeKind, Project, ROOT, SPARSE, Source, dir_node, file_node,
 };
 use crate::{Result, SECTOR, le16, le32, le64, time};
 use std::collections::{HashMap, HashSet};
@@ -207,10 +207,15 @@ fn parse_ads(
         };
         match typ {
             0 => u.resolve_run(p, lbn as u64, len, out)?,
-            3 if depth < 64 => {
-                let b = u.block(p, lbn)?;
-                let l = (le32(&b, 20) as usize).min(b.len() - 24);
-                parse_ads(u, &b[24..24 + l], kind, part, out, depth + 1)?;
+            3 => {
+                // The continuation is the list's last entry: follow it and stop, so a
+                // crafted block cannot fan out into an exponential walk.
+                if depth < 64 {
+                    let b = u.block(p, lbn)?;
+                    let l = (le32(&b, 20) as usize).min(b.len() - 24);
+                    parse_ads(u, &b[24..24 + l], kind, part, out, depth + 1)?;
+                }
+                return Ok(());
             }
             _ => out.push(Extent { pos: SPARSE, len }),
         }
@@ -335,7 +340,7 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
         }
         let (t, l) = (lvd[o], lvd[o + 1] as usize);
         let m = &lvd[o..(o + l).min(lvd.len())];
-        if t == 1 {
+        if t == 1 && m.len() >= 6 {
             let pn = le16(m, 4);
             maps.push(PartMap::Physical {
                 start: *parts.get(&pn).ok_or_else(|| fmt("UDF partition missing"))?,
@@ -394,7 +399,9 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
     p.nodes[ROOT].mtime = root_fe.mtime;
     let mut stack = vec![(ROOT, root_fe)];
     let mut seen = HashSet::new();
+    let mut budget = Budget::new();
     while let Some((dir, fe)) = stack.pop() {
+        budget.spend(fe.size.min(64 << 20), p)?;
         let data = read_all(&u, &fe)?;
         let mut o = 0;
         while o + 38 <= data.len() {
@@ -411,6 +418,7 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
             if chars & 0x0C != 0 || name.is_empty() {
                 continue; // parent or deleted
             }
+            budget.spend(BS, p)?;
             let Ok(child) = read_fe(&u, icb) else {
                 continue;
             };
@@ -428,6 +436,7 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
                     }
                 }
                 12 => {
+                    budget.spend(child.size.min(64 << 20), p)?;
                     let t = symlink_target(&read_all(&u, &child)?);
                     p.push(
                         dir,
@@ -464,4 +473,52 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
     }
     let _ = fsd.len;
     Ok(format!("{:x}.{:02x}", revision >> 8, revision & 0xff))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, img: &[u8]) -> File {
+        let p = std::env::temp_dir().join(format!("udf-{name}-{}", std::process::id()));
+        std::fs::write(&p, img).unwrap();
+        File::open(&p).unwrap()
+    }
+    fn put32(b: &mut [u8], o: usize, v: u32) {
+        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    #[test]
+    fn short_partition_map_is_an_error_not_a_panic() {
+        let mut img = vec![0u8; 258 * BS as usize];
+        let (a, l) = (256 * BS as usize, 257 * BS as usize);
+        img[a] = 2; // anchor
+        put32(&mut img, a + 16, BS as u32);
+        put32(&mut img, a + 20, 257);
+        img[l] = 6; // logical volume descriptor
+        put32(&mut img, l + 212, BS as u32);
+        put32(&mut img, l + 268, 1);
+        img[l + 440] = 1; // type 1 map, but only 2 bytes long
+        img[l + 441] = 2;
+        let f = file("map", &img);
+        assert!(load(&f, &mut Project::new(), &mut HashMap::new()).is_err());
+    }
+
+    #[test]
+    fn continuation_fan_out_terminates() {
+        // One block full of "continue at block 0" entries: must not branch exponentially.
+        let mut b = vec![0u8; BS as usize];
+        put32(&mut b, 20, BS as u32 - 24);
+        for o in (24..BS as usize - 8).step_by(8) {
+            put32(&mut b, o, 3 << 30 | BS as u32);
+        }
+        let f = file("ads", &b);
+        let u = Udf {
+            f: &f,
+            maps: vec![PartMap::Physical { start: 0 }],
+        };
+        let mut out = vec![];
+        parse_ads(&u, &b[24..], 0, 0, &mut out, 0).unwrap();
+        assert!(out.is_empty());
+    }
 }

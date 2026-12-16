@@ -26,6 +26,28 @@ pub struct Extent {
 }
 pub const SPARSE: u64 = u64::MAX;
 
+/// Caps for loading untrusted images: a crafted directory tree (overlapping or
+/// self-referencing extents) must not read or allocate without bound.
+pub(crate) struct Budget(u64);
+impl Budget {
+    pub(crate) fn new() -> Self {
+        Budget(1 << 30)
+    }
+    /// Charge `n` bytes of directory/metadata reads; also caps the node count.
+    pub(crate) fn spend(&mut self, n: u64, p: &Project) -> Result<()> {
+        const MAX_NODES: usize = 2_000_000;
+        match self.0.checked_sub(n) {
+            Some(left) if p.nodes.len() <= MAX_NODES => {
+                self.0 = left;
+                Ok(())
+            }
+            _ => Err(fmt(
+                "directory tree is too large or self-referencing (damaged image?)",
+            )),
+        }
+    }
+}
+
 /// Where the bytes of a file come from.
 #[derive(Debug, Clone)]
 pub enum Source {

@@ -143,6 +143,8 @@ pub fn read_catalog(f: &File, lba: u32, lba_map: &HashMap<u64, NodeId>) -> Resul
         }
     }
     let mut out = vec![];
+    // Entries may all point at the same huge region: cap the hidden images we keep in RAM.
+    let mut blob_budget: u64 = 512 << 20;
     for (platform, o) in raw {
         let e = &c[o..o + 32];
         if e[0] != 0x88 {
@@ -161,7 +163,11 @@ pub fn read_catalog(f: &File, lba: u32, lba_map: &HashMap<u64, NodeId>) -> Resul
                 )
             }
             None => {
-                let mut d = vec![0u8; blob_size(f, media, count, rba)? as usize];
+                let size = blob_size(f, media, count, rba)?;
+                blob_budget = blob_budget
+                    .checked_sub(size)
+                    .ok_or_else(|| fmt("boot images too large"))?;
+                let mut d = vec![0u8; size as usize];
                 read_exact_at(f, &mut d, rba * SECTOR)?;
                 (BootImage::Blob(Arc::from(d)), false)
             }

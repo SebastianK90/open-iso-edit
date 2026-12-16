@@ -13,7 +13,9 @@ ln -s usr/bin/open-iso-edit "$dir/AppRun"
 tool=${APPIMAGETOOL:-appimagetool}
 if ! command -v "$tool" >/dev/null; then
   tool=$(mktemp -d)/appimagetool
-  curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+  # Pinned release + checksum: the release job must not run whatever "continuous" holds today.
+  curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum -c -
   chmod +x "$tool"
 fi
 # Extract-and-run: works without FUSE (CI runners, containers).
