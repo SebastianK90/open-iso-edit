@@ -2,7 +2,7 @@
 
 use crate::boot::BootEntry;
 use crate::error::{PathCtx, fmt};
-use crate::{Error, Result, SECTOR, iso9660, udf};
+use crate::{Error, Progress, Result, SECTOR, iso9660, udf};
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -28,14 +28,19 @@ pub const SPARSE: u64 = u64::MAX;
 
 /// Caps for loading untrusted images: a crafted directory tree (overlapping or
 /// self-referencing extents) must not read or allocate without bound.
-pub(crate) struct Budget(u64);
-impl Budget {
-    pub(crate) fn new() -> Self {
-        Budget(1 << 30)
+/// Also reports the entry count to `pr` and stops when it is cancelled.
+pub(crate) struct Budget<'a>(u64, &'a Progress);
+impl<'a> Budget<'a> {
+    pub(crate) fn new(pr: &'a Progress) -> Self {
+        Budget(1 << 30, pr)
     }
     /// Charge `n` bytes of directory/metadata reads; also caps the node count.
     pub(crate) fn spend(&mut self, n: u64, p: &Project) -> Result<()> {
         const MAX_NODES: usize = 2_000_000;
+        self.1.check()?;
+        self.1
+            .done
+            .store(p.nodes.len() as u64, std::sync::atomic::Ordering::Relaxed);
         match self.0.checked_sub(n) {
             Some(left) if p.nodes.len() <= MAX_NODES => {
                 self.0 = left;
@@ -153,6 +158,11 @@ impl Project {
 
     /// Open an ISO/UDF image. Only metadata is read; file data stays in place.
     pub fn open(path: &Path) -> Result<Project> {
+        Self::open_with(path, &Progress::default())
+    }
+
+    /// Like [`Project::open`]; `pr` counts entries (the total is unknown) and can cancel.
+    pub fn open_with(path: &Path, pr: &Progress) -> Result<Project> {
         let f = File::open(path).at(path)?;
         let file_size = f.metadata()?.len();
         if file_size < 17 * SECTOR {
@@ -178,12 +188,13 @@ impl Project {
             None => false,
         };
         if vds.udf && !rr {
-            match udf::load(&f, &mut p, &mut lba_map) {
+            match udf::load(&f, &mut p, &mut lba_map, pr) {
                 Ok(ver) => {
                     p.info.filesystems.push(format!("UDF {ver}"));
                     p.info.tree_source = format!("UDF {ver}");
                     has_tree = true;
                 }
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(e) => {
                     // Drop the partly loaded UDF tree so the ISO 9660 fallback starts clean.
                     p.nodes.truncate(1);
@@ -213,7 +224,7 @@ impl Project {
                     (Some(j), false) => (j, iso9660::Names::Joliet, "Joliet"),
                     (None, false) => (pvd, iso9660::Names::Plain, "ISO 9660"),
                 };
-                iso9660::load_tree(&f, vd, mode, &mut p, &mut lba_map)?;
+                iso9660::load_tree(&f, vd, mode, &mut p, &mut lba_map, pr)?;
                 p.info.tree_source = label.into();
                 has_tree = true;
             }
@@ -377,6 +388,14 @@ impl Project {
     /// Add a local file or directory (recursively). Existing entries with the same
     /// name are replaced. Returns the new node.
     pub fn add_local(&mut self, parent: NodeId, path: &Path) -> Result<NodeId> {
+        self.add_local_with(parent, path, &Progress::default())
+    }
+
+    /// Like [`Project::add_local`]; `pr` counts entries (the total is unknown) and can
+    /// cancel, which leaves what was added so far.
+    pub fn add_local_with(&mut self, parent: NodeId, path: &Path, pr: &Progress) -> Result<NodeId> {
+        pr.check()?;
+        pr.add(1);
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -386,7 +405,7 @@ impl Project {
             if self.nodes[old].is_dir() && path.is_dir() {
                 // Merge directories.
                 for e in std::fs::read_dir(path).at(path)? {
-                    self.add_local(old, &e?.path())?;
+                    self.add_local_with(old, &e?.path(), pr)?;
                 }
                 return Ok(old);
             }
@@ -432,7 +451,7 @@ impl Project {
                 .collect::<Result<_, _>>()?;
             entries.sort_by_key(|e| e.file_name());
             for e in entries {
-                self.add_local(id, &e.path())?;
+                self.add_local_with(id, &e.path(), pr)?;
             }
             return Ok(id);
         }
@@ -447,11 +466,16 @@ impl Project {
 
     /// Build a project from a folder: its contents become the image root.
     pub fn from_folder(dir: &Path) -> Result<Project> {
+        Self::from_folder_with(dir, &Progress::default())
+    }
+
+    /// Like [`Project::from_folder`] with progress, see [`Project::add_local_with`].
+    pub fn from_folder_with(dir: &Path, pr: &Progress) -> Result<Project> {
         let mut p = Project::new();
         let mut entries: Vec<_> = std::fs::read_dir(dir).at(dir)?.collect::<Result<_, _>>()?;
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
-            p.add_local(ROOT, &e.path())?;
+            p.add_local_with(ROOT, &e.path(), pr)?;
         }
         if let Some(n) = dir.file_name().and_then(|n| n.to_str()) {
             p.volume_label = n.chars().take(32).collect();

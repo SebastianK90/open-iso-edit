@@ -14,7 +14,7 @@ Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild 
 
 | | |
 |---|---|
-| **Open** | ISO 9660 (incl. files > 4 GB), Joliet, Rock Ridge (long names, permissions, symlinks), UDF 1.02 – 2.60 (e.g. Windows installer ISOs), El Torito boot catalog |
+| **Open** | List of recently opened images; ISO 9660 (incl. files > 4 GB), Joliet, Rock Ridge (long names, permissions, symlinks), UDF 1.02 – 2.60 (e.g. Windows installer ISOs), El Torito boot catalog |
 | **Edit** | Add files/folders (button or drag & drop), new folder, rename, delete, change volume label, set/remove BIOS and UEFI boot images |
 | **Create** | New ISO from a folder or from scratch; writes ISO 9660 + Joliet + Rock Ridge, multi-extent files > 4 GB, boot info table patching (isolinux/GRUB) |
 | **Extract** | Selection, folders or the whole image; parallel, keeps timestamps, permissions and symlinks |

@@ -271,3 +271,34 @@ fn many_similar_names_write_fast() {
     assert_eq!(q.nodes[ROOT].children.len(), 20_000);
     fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn cancel_open_and_add() {
+    let d = tmp("cancel");
+    fixture(&d.join("src"));
+    let mut p = Project::from_folder(&d.join("src")).unwrap();
+    writer::write_iso(
+        &p,
+        &d.join("c.iso"),
+        Default::default(),
+        &Progress::default(),
+    )
+    .unwrap();
+
+    let pr = Progress::default();
+    Project::open_with(&d.join("c.iso"), &pr).unwrap();
+    assert!(pr.done.load(std::sync::atomic::Ordering::Relaxed) > 150);
+
+    pr.cancel();
+    let cancelled = |r| matches!(r, Err(isocore::Error::Cancelled));
+    assert!(cancelled(
+        Project::open_with(&d.join("c.iso"), &pr).map(|_| ())
+    ));
+    assert!(cancelled(
+        Project::from_folder_with(&d.join("src"), &pr).map(|_| ())
+    ));
+    assert!(cancelled(
+        p.add_local_with(ROOT, &d.join("src"), &pr).map(|_| ())
+    ));
+    fs::remove_dir_all(&d).unwrap();
+}

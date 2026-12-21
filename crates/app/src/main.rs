@@ -2,6 +2,7 @@
 
 mod app;
 mod i18n;
+mod recent;
 mod soft;
 mod theme;
 
@@ -11,7 +12,7 @@ fn main() -> Result<(), winit::error::EventLoopError> {
         .with_title("open-iso-edit")
         .with_app_id("open-iso-edit")
         .with_inner_size([924.0, 574.0])
-        .with_min_inner_size([760.0, 480.0])
+        .with_min_inner_size([800.0, 480.0])
         // Linux: no system title bar; the app header carries the window controls.
         .with_decorations(!app::CSD)
         .with_icon(theme::icon());
