@@ -197,6 +197,24 @@ impl<F: FnMut(&mut egui::Ui)> Host<F> {
         if close && !vo.commands.contains(&ViewportCommand::CancelClose) {
             return el.exit();
         }
+        // The window manager takes the pointer for a move/resize and the button
+        // release never reaches us; release it here, or egui sees the button as
+        // still held and ignores the next drag on the title bar.
+        if vo.commands.iter().any(|c| {
+            matches!(
+                c,
+                ViewportCommand::StartDrag | ViewportCommand::BeginResize(_)
+            )
+        }) && let Some(pos) = self.ctx.input(|i| i.pointer.latest_pos())
+        {
+            let input = w.state.egui_input_mut();
+            input.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: self.ctx.input(|i| i.modifiers),
+            });
+        }
         egui_winit::process_viewport_commands(
             &self.ctx,
             &mut w.info,
