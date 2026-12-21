@@ -9,7 +9,7 @@ use crate::error::PathCtx;
 use crate::project::{NodeId, NodeKind, Project, ROOT, Source};
 use crate::{Error, Progress, Result, SECTOR, time, udfw};
 use rayon::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
@@ -95,6 +95,24 @@ fn iso_id(name: &str, dir: bool, n: usize) -> Vec<u8> {
         b.push('_');
     }
     format!("{b}{sfx}.{ext};1").into_bytes()
+}
+
+/// First `id(k)` not in `used`, starting at the suffix where this name's base last stopped.
+fn unique(
+    used: &mut HashSet<Vec<u8>>,
+    next: &mut HashMap<Vec<u8>, usize>,
+    id: impl Fn(usize) -> Vec<u8>,
+) -> Vec<u8> {
+    let base = id(0);
+    let mut k = next.get(&base).copied().unwrap_or(0);
+    loop {
+        let cand = id(k);
+        k += 1;
+        if used.insert(cand.clone()) {
+            next.insert(base, k);
+            return cand;
+        }
+    }
 }
 
 fn joliet_id(name: &str, n: usize) -> Vec<u8> {
@@ -356,27 +374,16 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
         let kids = p.nodes[d].children.clone();
         let mut used_iso = HashSet::new();
         let mut used_jol = HashSet::new();
+        // Next suffix to try per plain identifier: keeps many colliding names linear, not O(n²).
+        let mut next_iso: HashMap<Vec<u8>, usize> = HashMap::new();
+        let mut next_jol: HashMap<Vec<u8>, usize> = HashMap::new();
         let mut subdirs = 0;
         for &c in &kids {
             let node = &p.nodes[c];
             let dir = node.is_dir();
             subdirs += dir as u32;
-            let mut k = 0;
-            let iso = loop {
-                let id = iso_id(&node.name, dir, k);
-                if used_iso.insert(id.clone()) {
-                    break id;
-                }
-                k += 1;
-            };
-            let mut k = 0;
-            let jol = loop {
-                let id = joliet_id(&node.name, k);
-                if used_jol.insert(id.clone()) {
-                    break id;
-                }
-                k += 1;
-            };
+            let iso = unique(&mut used_iso, &mut next_iso, |k| iso_id(&node.name, dir, k));
+            let jol = unique(&mut used_jol, &mut next_jol, |k| joliet_id(&node.name, k));
             meta[c].iso_id = iso;
             meta[c].jol_id = jol;
             if dir {
