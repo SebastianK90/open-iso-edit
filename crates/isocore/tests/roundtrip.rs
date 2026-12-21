@@ -115,6 +115,7 @@ fn boot_entries_survive_rebuild() {
     fs::create_dir_all(src.join("boot")).unwrap();
     let mut img = vec![0u8; 8192];
     img.iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
+    img[8..64].fill(0); // isolinux/GRUB reserve the boot info table as zeros
     fs::write(src.join("boot/loader.bin"), &img).unwrap();
     fs::write(src.join("efi.img"), vec![1u8; 4096]).unwrap();
     let mut p = Project::from_folder(&src).unwrap();
@@ -139,6 +140,25 @@ fn boot_entries_survive_rebuild() {
     let r = Project::open(&iso2).unwrap();
     assert_eq!(r.boot.len(), 2);
     assert!(r.boot[0].boot_info_table);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn loader_without_info_table_is_not_patched() {
+    // Loaders like etfsboot.com have code at bytes 8..64: patching would break them.
+    let d = tmp("nobit");
+    let src = d.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let img: Vec<u8> = (0..4096u32).map(|i| (i % 251 + 1) as u8).collect();
+    fs::write(src.join("loader.bin"), &img).unwrap();
+    let mut p = Project::from_folder(&src).unwrap();
+    p.boot = vec![BootEntry::bios(p.child_named(ROOT, "loader.bin").unwrap())];
+    let iso = d.join("nobit.iso");
+    writer::write_iso(&p, &iso, Default::default(), &Progress::default()).unwrap();
+    let q = Project::open(&iso).unwrap();
+    let out = d.join("out");
+    extract::extract(&q, &[ROOT], &out, &Progress::default()).unwrap();
+    assert_eq!(fs::read(out.join("loader.bin")).unwrap(), img);
     fs::remove_dir_all(&d).unwrap();
 }
 

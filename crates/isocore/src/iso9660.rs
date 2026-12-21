@@ -328,6 +328,37 @@ fn decode_name(raw: &[u8], joliet: bool) -> String {
     s
 }
 
+#[allow(clippy::too_many_arguments)]
+fn push_file(
+    p: &mut Project,
+    dir: NodeId,
+    name: &str,
+    extents: Vec<Extent>,
+    total: u64,
+    date: i64,
+    info: RrInfo,
+    lba_map: &mut HashMap<u64, NodeId>,
+) {
+    let first = extents.first().map(|e| e.pos);
+    let node = if let Some(t) = info.link {
+        Node {
+            kind: NodeKind::Symlink,
+            link_target: Some(t),
+            mode: info.mode,
+            ..file_node(name, 0, date, Source::None)
+        }
+    } else {
+        Node {
+            mode: info.mode,
+            ..file_node(name, total, date, Source::Image(extents))
+        }
+    };
+    let id = p.push(dir, node);
+    if let Some(pos) = first {
+        lba_map.entry(pos).or_insert(id);
+    }
+}
+
 pub fn load_tree(
     f: &File,
     vd: &Vd,
@@ -393,7 +424,13 @@ pub fn load_tree(
             }
             let (mut extents, mut total, date, info) = match pending.take() {
                 Some((n, e, t, d, i)) if n == name => (e, t, d, i),
-                _ => (vec![], 0, info.mtime.unwrap_or(r.date), info),
+                other => {
+                    // A multi-extent chain cut short: keep what it had instead of dropping it.
+                    if let Some((n, e, t, d, i)) = other {
+                        push_file(p, dir, &n, e, t, d, i, lba_map);
+                    }
+                    (vec![], 0, info.mtime.unwrap_or(r.date), info)
+                }
             };
             if ext.len > 0 {
                 extents.push(ext);
@@ -403,24 +440,10 @@ pub fn load_tree(
                 pending = Some((name, extents, total, date, info));
                 continue;
             }
-            let first = extents.first().map(|e| e.pos);
-            let node = if let Some(t) = info.link {
-                Node {
-                    kind: NodeKind::Symlink,
-                    link_target: Some(t),
-                    mode: info.mode,
-                    ..file_node(&name, 0, date, Source::None)
-                }
-            } else {
-                Node {
-                    mode: info.mode,
-                    ..file_node(&name, total, date, Source::Image(extents))
-                }
-            };
-            let id = p.push(dir, node);
-            if let Some(pos) = first {
-                lba_map.entry(pos).or_insert(id);
-            }
+            push_file(p, dir, &name, extents, total, date, info, lba_map);
+        }
+        if let Some((n, e, t, d, i)) = pending {
+            push_file(p, dir, &n, e, t, d, i, lba_map);
         }
     }
     let _ = le16; // keep helper import used on all cfgs

@@ -445,10 +445,12 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
                             inl.extend(e);
                         } else {
                             spilled = true;
-                            over.extend(e);
+                            // One continuation sector; drop whole entries beyond it, never half of one.
+                            if over.len() + e.len() <= SS {
+                                over.extend(e);
+                            }
                         }
                     }
-                    over.truncate(SS);
                     let off = ce_bytes.len();
                     let start = if off % SS + over.len() > SS {
                         off.div_ceil(SS) * SS
@@ -892,7 +894,14 @@ fn write_inner(p: &Project, out: &Path, opts: WriteOptions, pr: &Progress) -> Re
                 let at = lay.meta[fid].lba as u64 * SECTOR;
                 if patch.contains(&fid) {
                     let mut data = read_source(h, &node.source, node.size)?;
-                    boot::patch_boot_info_table(&mut data, lay.meta[fid].lba);
+                    // Only loaders that reserve the table (zeros, or a table from an earlier
+                    // write) get one: patching e.g. etfsboot.com would overwrite its code.
+                    if data
+                        .get(8..64)
+                        .is_some_and(|t| t.iter().all(|&b| b == 0) || t[..4] == 16u32.to_le_bytes())
+                    {
+                        boot::patch_boot_info_table(&mut data, lay.meta[fid].lba);
+                    }
                     write_all_at(dst, &data, at)?;
                     pr.add(node.size);
                 } else {

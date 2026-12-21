@@ -161,12 +161,18 @@ fn read_fe(u: &Udf, icb: LongAd) -> Result<Fe> {
     let start = base + l_ea as usize;
     let end = (start + l_ad as usize).min(b.len());
     let ads = &b[start.min(end)..end];
-    let data = match flags & 7 {
-        3 => FeData::Embedded(ads[..(size as usize).min(ads.len())].to_vec()),
+    // The recorded size is untrusted: never claim more bytes than the allocation holds.
+    let (data, size) = match flags & 7 {
+        3 => {
+            let d = ads[..(size as usize).min(ads.len())].to_vec();
+            let n = d.len() as u64;
+            (FeData::Embedded(d), n)
+        }
         t @ (0 | 1) => {
             let mut ext = vec![];
             parse_ads(u, ads, t, icb.part, &mut ext, 0)?;
-            FeData::Extents(ext)
+            let n = size.min(ext.iter().map(|e| e.len).sum());
+            (FeData::Extents(ext), n)
         }
         _ => {
             return Err(fmt(
