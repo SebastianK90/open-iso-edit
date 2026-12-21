@@ -4,8 +4,8 @@ use crate::theme::{
 };
 use crate::tr;
 use egui::{
-    self, Align, Color32, CornerRadius, Key, Layout, Margin, Modifiers, RichText, Sense, Stroke,
-    vec2,
+    self, Align, Align2, Color32, CornerRadius, Key, Layout, Margin, Modifiers, RichText, Sense,
+    Stroke, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as ic;
@@ -575,6 +575,59 @@ impl App {
         self.dialogs(&ctx);
         self.draw_toasts(&ctx);
         self.drop_overlay(&ctx);
+        if CSD {
+            window_edges(&ctx);
+        }
+    }
+}
+
+/// Draw our own title bar on Linux: system ones there can't take the app's colours.
+pub const CSD: bool = cfg!(target_os = "linux");
+
+/// Undecorated window: thin border, and resizing from its edges.
+fn window_edges(ctx: &egui::Context) {
+    use egui::viewport::ResizeDirection as D;
+    let r = ctx.content_rect();
+    let vp = ctx
+        .input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true));
+    if vp {
+        return;
+    }
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("edge"),
+    ))
+    .rect_stroke(
+        r,
+        0.0,
+        egui::Stroke::new(1.0, border()),
+        egui::StrokeKind::Inside,
+    );
+    let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    const E: f32 = 5.0;
+    let (w, e, n, s) = (
+        p.x - r.left() < E,
+        r.right() - p.x < E,
+        p.y - r.top() < E,
+        r.bottom() - p.y < E,
+    );
+    use egui::CursorIcon as C;
+    let (dir, cursor) = match (w, e, n, s) {
+        (true, _, true, _) => (D::NorthWest, C::ResizeNorthWest),
+        (_, true, true, _) => (D::NorthEast, C::ResizeNorthEast),
+        (true, _, _, true) => (D::SouthWest, C::ResizeSouthWest),
+        (_, true, _, true) => (D::SouthEast, C::ResizeSouthEast),
+        (true, ..) => (D::West, C::ResizeWest),
+        (_, true, ..) => (D::East, C::ResizeEast),
+        (_, _, true, _) => (D::North, C::ResizeNorth),
+        (.., true) => (D::South, C::ResizeSouth),
+        _ => return,
+    };
+    ctx.set_cursor_icon(cursor);
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
     }
 }
 
@@ -598,6 +651,20 @@ impl App {
                     violet(),
                     cyan(),
                 );
+                // Own title bar (Linux): drag to move, double-click to maximize.
+                if CSD {
+                    let bar = ui.interact(
+                        full.expand2(vec2(16.0, 0.0)),
+                        ui.scope_id().with("title-bar"),
+                        Sense::click_and_drag(),
+                    );
+                    if bar.double_clicked() {
+                        let max = ui.input(|i| i.viewport().maximized == Some(true));
+                        ui.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+                    } else if bar.drag_started_by(egui::PointerButton::Primary) {
+                        ui.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                }
                 ui.horizontal_centered(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
                     theme::logo(ui.painter(), r.center(), 14.0);
@@ -627,6 +694,10 @@ impl App {
                         theme::chip(ui, tr!(self.lang, "unsaved", "ungespeichert"), amber());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if CSD {
+                            self.window_buttons(ui);
+                            ui.add_space(8.0);
+                        }
                         ui.label(
                             RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
                                 .size(11.5)
@@ -677,6 +748,52 @@ impl App {
                     });
                 });
             });
+    }
+
+    /// Minimize, maximize/restore and close, right to left.
+    fn window_buttons(&self, ui: &mut egui::Ui) {
+        use egui::ViewportCommand as V;
+        let max = ui.input(|i| i.viewport().maximized == Some(true));
+        let btn = |ui: &mut egui::Ui, icon: &str, tip: &str, danger: bool| {
+            let (r, resp) = ui.allocate_exact_size(vec2(34.0, 30.0), Sense::click());
+            let hot = resp.hovered();
+            if hot {
+                let fill = if danger { red() } else { bg3() };
+                ui.painter().rect_filled(r, CornerRadius::same(6), fill);
+            }
+            let color = if hot && danger {
+                Color32::WHITE
+            } else {
+                weak()
+            };
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                icon,
+                egui::FontId::proportional(15.0),
+                color,
+            );
+            resp.on_hover_text(tip).clicked()
+        };
+        if btn(ui, ic::X, tr!(self.lang, "Close", "Schließen"), true) {
+            ui.send_viewport_cmd(V::Close);
+        }
+        let tip = if max {
+            tr!(self.lang, "Restore", "Wiederherstellen")
+        } else {
+            tr!(self.lang, "Maximize", "Maximieren")
+        };
+        if btn(ui, if max { ic::COPY } else { ic::SQUARE }, tip, false) {
+            ui.send_viewport_cmd(V::Maximized(!max));
+        }
+        if btn(
+            ui,
+            ic::MINUS,
+            tr!(self.lang, "Minimize", "Minimieren"),
+            false,
+        ) {
+            ui.send_viewport_cmd(V::Minimized(true));
+        }
     }
 
     fn tool(ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool, hint: &str) -> bool {
