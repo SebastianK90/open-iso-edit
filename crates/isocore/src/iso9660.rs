@@ -5,7 +5,7 @@ use crate::error::fmt;
 use crate::project::{
     Budget, Extent, ImageInfo, Node, NodeId, NodeKind, Project, ROOT, Source, dir_node, file_node,
 };
-use crate::{Result, SECTOR, le16, le32, time};
+use crate::{Progress, Result, SECTOR, le16, le32, time};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 
@@ -365,11 +365,12 @@ pub fn load_tree(
     names: Names,
     p: &mut Project,
     lba_map: &mut HashMap<u64, NodeId>,
+    pr: &Progress,
 ) -> Result<()> {
     let (root_lba, root_len) = vd.root();
     let mut stack = vec![(ROOT, root_lba, root_len)];
     let mut seen = HashSet::new();
-    let mut budget = Budget::new();
+    let mut budget = Budget::new(pr);
     let joliet = names == Names::Joliet;
     let rr = names == Names::RockRidge;
     while let Some((dir, lba, len)) = stack.pop() {

@@ -5,7 +5,7 @@ use crate::error::fmt;
 use crate::project::{
     Budget, Extent, Node, NodeId, NodeKind, Project, ROOT, SPARSE, Source, dir_node, file_node,
 };
-use crate::{Result, SECTOR, le16, le32, le64, time};
+use crate::{Progress, Result, SECTOR, le16, le32, le64, time};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::sync::Arc;
@@ -306,7 +306,12 @@ fn symlink_target(d: &[u8]) -> String {
 }
 
 /// Load the UDF tree into `p`. Returns the UDF revision, e.g. "2.01".
-pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Result<String> {
+pub fn load(
+    f: &File,
+    p: &mut Project,
+    lba_map: &mut HashMap<u64, NodeId>,
+    pr: &Progress,
+) -> Result<String> {
     let mut b = vec![0u8; BS as usize];
     read_exact_at(f, &mut b, 256 * BS)?;
     if le16(&b, 0) != 2 {
@@ -405,7 +410,7 @@ pub fn load(f: &File, p: &mut Project, lba_map: &mut HashMap<u64, NodeId>) -> Re
     p.nodes[ROOT].mtime = root_fe.mtime;
     let mut stack = vec![(ROOT, root_fe)];
     let mut seen = HashSet::new();
-    let mut budget = Budget::new();
+    let mut budget = Budget::new(pr);
     while let Some((dir, fe)) = stack.pop() {
         budget.spend(fe.size.min(64 << 20), p)?;
         let data = read_all(&u, &fe)?;
@@ -507,7 +512,15 @@ mod tests {
         img[l + 440] = 1; // type 1 map, but only 2 bytes long
         img[l + 441] = 2;
         let f = file("map", &img);
-        assert!(load(&f, &mut Project::new(), &mut HashMap::new()).is_err());
+        assert!(
+            load(
+                &f,
+                &mut Project::new(),
+                &mut HashMap::new(),
+                &Progress::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]

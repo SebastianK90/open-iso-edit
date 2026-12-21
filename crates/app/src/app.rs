@@ -1,4 +1,5 @@
 use crate::i18n::Lang;
+use crate::recent;
 use crate::theme::{
     self, amber, bg0, bg1, bg2, bg3, border, cyan, folder, green, red, text, violet, weak,
 };
@@ -23,7 +24,10 @@ use std::time::{Duration, Instant};
 // Background jobs
 
 enum Done {
-    Opened(Box<Project>, PathBuf),
+    /// The file is None for a project built from a folder.
+    Opened(Box<Project>, Option<PathBuf>),
+    /// Project with local files added, how many were asked for, and what failed.
+    Added(Box<Project>, usize, Vec<String>),
     Saved(Box<Project>, PathBuf, u64),
     Extracted(u64, PathBuf),
     Hashed(Hashes, PathBuf),
@@ -116,6 +120,7 @@ pub struct App {
     job: Option<Job>,
     dialog: Dialog,
     toasts: Vec<Toast>,
+    recent: Vec<PathBuf>,
     allow_close: bool,
     title: String,
 }
@@ -136,12 +141,13 @@ impl App {
             job: None,
             dialog: Dialog::None,
             toasts: vec![],
+            recent: recent::load(),
             allow_close: false,
             title: String::new(),
         };
         if let Some(p) = open {
             if p.is_dir() {
-                app.load_folder(&p);
+                app.load_folder(p, ctx);
             } else {
                 app.open_path(p, ctx);
             }
@@ -165,6 +171,21 @@ impl App {
         self.job.is_some()
     }
 
+    /// While a job runs nothing else may start or change the project: say so.
+    fn blocked(&mut self) -> bool {
+        if self.busy() {
+            self.toast(
+                tr!(
+                    self.lang,
+                    "Please wait until the current task has finished, or cancel it",
+                    "Bitte warten, bis der laufende Vorgang fertig ist, oder ihn abbrechen"
+                ),
+                amber(),
+            );
+        }
+        self.busy()
+    }
+
     fn set_project(&mut self, p: Project, file: Option<PathBuf>) {
         self.project = Some(p);
         self.file = file;
@@ -177,6 +198,9 @@ impl App {
     // ---- actions ---------------------------------------------------------
 
     fn guard(&mut self, next: Pending, ctx: &egui::Context) {
+        if self.blocked() {
+            return;
+        }
         if self.dirty() {
             self.dialog = Dialog::Confirm(next);
         } else {
@@ -185,6 +209,9 @@ impl App {
     }
 
     fn run_pending(&mut self, p: Pending, ctx: &egui::Context) {
+        if !matches!(p, Pending::Quit) && self.blocked() {
+            return;
+        }
         match p {
             Pending::New => self.set_project(Project::new(), None),
             Pending::NewFromFolder => {
@@ -192,7 +219,7 @@ impl App {
                     .set_title(tr!(self.lang, "Choose a folder", "Ordner wählen"))
                     .pick_folder()
                 {
-                    self.load_folder(&d);
+                    self.load_folder(d, ctx);
                 }
             }
             Pending::Open(path) => {
@@ -217,14 +244,21 @@ impl App {
         }
     }
 
-    fn load_folder(&mut self, d: &Path) {
-        match Project::from_folder(d) {
-            Ok(mut p) => {
-                p.dirty = true;
-                self.set_project(p, None);
-            }
-            Err(e) => self.toast(e.to_string(), red()),
-        }
+    fn load_folder(&mut self, d: PathBuf, ctx: &egui::Context) {
+        self.job = Some(spawn(
+            [
+                format!("Reading {}", file_name(&d)),
+                format!("Lese {}", file_name(&d)),
+            ],
+            ctx,
+            move |pr| match Project::from_folder_with(&d, pr) {
+                Ok(mut p) => {
+                    p.dirty = true;
+                    Done::Opened(Box::new(p), None)
+                }
+                Err(e) => fail(e),
+            },
+        ));
     }
 
     fn open_path(&mut self, path: PathBuf, ctx: &egui::Context) {
@@ -235,8 +269,8 @@ impl App {
                 format!("Öffne {}", file_name(&path)),
             ],
             ctx,
-            move |_| match Project::open(&p2) {
-                Ok(p) => Done::Opened(Box::new(p), p2),
+            move |pr| match Project::open_with(&p2, pr) {
+                Ok(p) => Done::Opened(Box::new(p), Some(p2)),
                 Err(e) => fail(e),
             },
         ));
@@ -300,6 +334,9 @@ impl App {
     }
 
     fn hash(&mut self, ctx: &egui::Context) {
+        if self.blocked() {
+            return;
+        }
         let file = self.file.clone().or_else(|| {
             rfd::FileDialog::new()
                 .set_title(tr!(
@@ -321,28 +358,28 @@ impl App {
         ));
     }
 
-    fn add_paths(&mut self, paths: Vec<PathBuf>) {
-        if self.project.is_none() {
-            self.set_project(Project::new(), None);
+    fn add_paths(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
+        if self.blocked() {
+            return;
         }
         let cwd = self.cwd;
-        let p = self.project.as_mut().unwrap();
-        let mut errs = vec![];
-        let n = paths.len();
-        for path in paths {
-            if let Err(e) = p.add_local(cwd, &path) {
-                errs.push(e.to_string());
-            }
-        }
-        if errs.is_empty() {
-            let msg = format!(
-                "{n} {}",
-                tr!(self.lang, "item(s) added", "Element(e) hinzugefügt")
-            );
-            self.toast(msg, green());
-        } else {
-            self.toast(errs.join("\n"), red());
-        }
+        // Work on a copy, so cancelling leaves the project as it was.
+        let mut p = self.project.clone().unwrap_or_default();
+        self.job = Some(spawn(
+            ["Adding files".into(), "Füge Dateien hinzu".into()],
+            ctx,
+            move |pr| {
+                let mut errs = vec![];
+                for path in &paths {
+                    match p.add_local_with(cwd, path, pr) {
+                        Ok(_) => {}
+                        Err(isocore::Error::Cancelled) => return Done::Cancelled,
+                        Err(e) => errs.push(e.to_string()),
+                    }
+                }
+                Done::Added(Box::new(p), paths.len(), errs)
+            },
+        ));
     }
 
     fn delete_selection(&mut self) {
@@ -368,7 +405,25 @@ impl App {
         let l = self.lang;
         match done {
             Done::Opened(p, path) => {
-                self.set_project(*p, Some(path));
+                if let Some(f) = &path {
+                    self.recent = recent::add(f);
+                }
+                self.set_project(*p, path);
+            }
+            Done::Added(p, n, errs) => {
+                // The user may have moved into a folder that a new file has replaced.
+                let attached = |id: NodeId| p.ancestors(id)[0] == ROOT;
+                if !attached(self.cwd) {
+                    self.cwd = ROOT;
+                }
+                self.selection.retain(|&id| attached(id));
+                self.project = Some(*p);
+                if errs.is_empty() {
+                    let msg = format!("{n} {}", tr!(l, "item(s) added", "Element(e) hinzugefügt"));
+                    self.toast(msg, green());
+                } else {
+                    self.toast(errs.join("\n"), red());
+                }
             }
             Done::Saved(p, path, n) => {
                 let msg = format!(
@@ -378,6 +433,7 @@ impl App {
                     human_size(n),
                     elapsed.as_secs_f32()
                 );
+                self.recent = recent::add(&path);
                 self.set_project(*p, Some(path));
                 self.toast(msg, green());
             }
@@ -540,7 +596,16 @@ impl App {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
-        if !dropped.is_empty() && !self.busy() {
+        if !dropped.is_empty() && !matches!(self.dialog, Dialog::None) {
+            self.toast(
+                tr!(
+                    self.lang,
+                    "Close the open dialog first, then drop again",
+                    "Bitte erst den offenen Dialog schließen und dann erneut ablegen"
+                ),
+                amber(),
+            );
+        } else if !dropped.is_empty() && !self.blocked() {
             let is_img = |p: &PathBuf| {
                 p.extension().is_some_and(|e| {
                     matches!(e.to_ascii_lowercase().to_str(), Some("iso" | "img" | "udf"))
@@ -549,7 +614,7 @@ impl App {
             if self.project.is_none() && dropped.len() == 1 && is_img(&dropped[0]) {
                 self.open_path(dropped[0].clone(), &ctx);
             } else {
-                self.add_paths(dropped);
+                self.add_paths(dropped, &ctx);
             }
         }
 
@@ -899,6 +964,40 @@ impl App {
                     ) {
                         self.guard(Pending::Open(None), &ctx);
                     }
+                    ui.add_enabled_ui(idle && !self.recent.is_empty(), |ui| {
+                        ui.menu_button(RichText::new(ic::CARET_DOWN).size(13.5), |ui| {
+                            ui.set_max_width(300.0);
+                            for f in self.recent.clone() {
+                                let b =
+                                    egui::Button::new(format!("{}  {}", ic::DISC, file_name(&f)));
+                                if ui
+                                    .add(b.truncate())
+                                    .on_hover_text(f.display().to_string())
+                                    .clicked()
+                                {
+                                    self.guard(Pending::Open(Some(f)), &ctx);
+                                }
+                            }
+                            ui.separator();
+                            if ui
+                                .button(format!(
+                                    "{}  {}",
+                                    ic::TRASH,
+                                    tr!(l, "Clear list", "Liste leeren")
+                                ))
+                                .clicked()
+                            {
+                                self.recent.clear();
+                                recent::save(&[]);
+                            }
+                        })
+                        .response
+                        .on_hover_text(tr!(
+                            l,
+                            "Recently opened",
+                            "Zuletzt geöffnet"
+                        ));
+                    });
                     let save = egui::Button::new(
                         RichText::new(format!(
                             "{}  {}",
@@ -931,7 +1030,7 @@ impl App {
                         compact,
                     ) && let Some(f) = rfd::FileDialog::new().pick_files()
                     {
-                        self.add_paths(f);
+                        self.add_paths(f, &ctx);
                     }
                     if Self::tool_c(
                         ui,
@@ -942,7 +1041,7 @@ impl App {
                         compact,
                     ) && let Some(f) = rfd::FileDialog::new().pick_folders()
                     {
-                        self.add_paths(f);
+                        self.add_paths(f, &ctx);
                     }
                     if Self::tool_c(
                         ui,
@@ -1102,28 +1201,44 @@ impl App {
                                 .monospace(),
                             );
                         }
-                        let (r, _) = ui.allocate_exact_size(
-                            vec2(
-                                if ui.available_width() > 900.0 {
-                                    220.0
-                                } else {
-                                    120.0
-                                },
-                                8.0,
-                            ),
-                            Sense::hover(),
-                        );
-                        ui.painter().rect_filled(r, CornerRadius::same(4), bg3());
-                        if f > 0.0 {
-                            let fr =
-                                egui::Rect::from_min_size(r.min, vec2(r.width() * f, r.height()));
-                            theme::gradient(&ui.painter().with_clip_rect(fr), r, violet(), cyan());
+                        if total > 0 {
+                            let (r, _) = ui.allocate_exact_size(
+                                vec2(
+                                    if ui.available_width() > 900.0 {
+                                        220.0
+                                    } else {
+                                        120.0
+                                    },
+                                    8.0,
+                                ),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(r, CornerRadius::same(4), bg3());
+                            if f > 0.0 {
+                                let fr = egui::Rect::from_min_size(
+                                    r.min,
+                                    vec2(r.width() * f, r.height()),
+                                );
+                                theme::gradient(
+                                    &ui.painter().with_clip_rect(fr),
+                                    r,
+                                    violet(),
+                                    cyan(),
+                                );
+                            }
+                            ui.label(
+                                RichText::new(format!("{:.0}%", f * 100.0))
+                                    .size(12.5)
+                                    .strong(),
+                            );
+                        } else if done > 0 {
+                            // Total unknown (opening, adding folders): count entries instead.
+                            ui.label(
+                                RichText::new(format!("{done} {}", tr!(l, "entries", "Einträge")))
+                                    .size(12.5)
+                                    .strong(),
+                            );
                         }
-                        ui.label(
-                            RichText::new(format!("{:.0}%", f * 100.0))
-                                .size(12.5)
-                                .strong(),
-                        );
                         let lw = (ui.available_width() - stats_w - 24.0).max(80.0);
                         ui.allocate_ui_with_layout(
                             vec2(lw, 20.0),
@@ -1280,6 +1395,9 @@ impl App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
               egui::Frame::new().inner_margin(Margin::same(12)).show(ui, |ui| {
                 ui.set_width(ui.available_width() - 24.0);
+                if self.busy() {
+                    ui.disable(); // the finished job may replace the project
+                }
                 let p = self.project.as_mut().unwrap();
                 theme::card(ui, |ui| {
                     ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME")).size(11.0).color(weak()).strong());
@@ -1777,7 +1895,9 @@ impl App {
                 self.anchor = Some(i);
             }
         }
-        if let Some((id, what)) = ctx_action {
+        if let Some((id, what)) = ctx_action
+            && (what == "open" || !self.blocked())
+        {
             if !self.selection.contains(&id) {
                 self.selection = [id].into();
             }
@@ -2003,7 +2123,7 @@ impl App {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(14, 10))
                         .show(ui, |ui| {
-                            ui.set_max_width(420.0);
+                            ui.set_max_width(300.0);
                             ui.horizontal(|ui| {
                                 let icon = if t.color == red() {
                                     ic::WARNING
