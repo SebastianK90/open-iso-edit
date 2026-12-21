@@ -245,3 +245,29 @@ fn udf_bridge() {
         );
     }
 }
+
+#[test]
+fn many_similar_names_write_fast() {
+    // Names that collapse to one ISO 9660 identifier used to cost O(n²) suffix probes.
+    let d = tmp("similar");
+    let mut p = Project::new();
+    for i in 0..20_000 {
+        let name = format!("a_very_long_common_file_name_prefix_{i:05}.txt");
+        p.push(
+            ROOT,
+            isocore::project::file_node(&name, 0, 0, isocore::Source::None),
+        );
+    }
+    let t = std::time::Instant::now();
+    writer::write_iso(
+        &p,
+        &d.join("s.iso"),
+        Default::default(),
+        &Progress::default(),
+    )
+    .unwrap();
+    assert!(t.elapsed().as_secs() < 5, "took {:?}", t.elapsed());
+    let q = Project::open(&d.join("s.iso")).unwrap();
+    assert_eq!(q.nodes[ROOT].children.len(), 20_000);
+    fs::remove_dir_all(&d).unwrap();
+}
