@@ -184,7 +184,14 @@ impl Project {
                     p.info.tree_source = format!("UDF {ver}");
                     has_tree = true;
                 }
-                Err(e) => p.info.filesystems.push(format!("UDF (unreadable: {e})")),
+                Err(e) => {
+                    // Drop the partly loaded UDF tree so the ISO 9660 fallback starts clean.
+                    p.nodes.truncate(1);
+                    p.nodes[ROOT].children.clear();
+                    p.volume_label = Project::new().volume_label;
+                    lba_map.clear();
+                    p.info.filesystems.push(format!("UDF (unreadable: {e})"))
+                }
             }
         }
         if vds.udf && rr {
