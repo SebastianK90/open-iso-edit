@@ -62,7 +62,10 @@ macro_rules! tr {
 
 /// `%APPDATA%\open-iso-edit\<name>` or `$XDG_CONFIG_HOME/open-iso-edit/<name>`.
 pub fn config_file(name: &str) -> Option<std::path::PathBuf> {
-    let base = if cfg!(windows) {
+    let base = if cfg!(test) {
+        // Tests must not touch the settings of whoever runs them.
+        Some(std::env::temp_dir().join(format!("open-iso-edit-cfg-{}", std::process::id())))
+    } else if cfg!(windows) {
         std::env::var_os("APPDATA").map(Into::into)
     } else {
         std::env::var_os("XDG_CONFIG_HOME")

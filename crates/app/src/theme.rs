@@ -147,7 +147,10 @@ pub fn apply(ctx: &egui::Context) {
         FontFamily::Monospace,
         fam(&["hack", "ubuntu", "icons", "phosphor"]),
     );
-    add_system_fallbacks(&mut fonts);
+    // Tests check the embedded fonts alone.
+    if !cfg!(test) {
+        add_system_fallbacks(&mut fonts);
+    }
     ctx.set_fonts(fonts);
     let saved = crate::i18n::config_file("theme").and_then(|f| std::fs::read_to_string(f).ok());
     LIGHT_MODE.store(

@@ -1,7 +1,19 @@
 name: Release
 # Push a tag like v0.1.0, or run it from the Actions tab with a new tag name:
 # it builds the selected branch and publishes a pre-release with the binaries.
+# Pull requests that change dependencies, packaging or the window code build and start
+# the same binaries, but publish nothing.
 on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "crates/*/Cargo.toml"
+      - crates/app/build.rs
+      - crates/app/src/main.rs
+      - crates/app/src/soft.rs
+      - packaging/**
+      - .github/workflows/release.yml
   push:
     tags: ["v*"]
   workflow_dispatch:
@@ -30,6 +42,23 @@ jobs:
           mkdir dist
           cp target/release/open-iso-edit.exe dist/open-iso-edit-windows-x64.exe
           ls -l dist
+          size=$(stat -c %s dist/open-iso-edit-windows-x64.exe)
+          (( size <= 4 * 1024 * 1024 )) || { echo "::error::The .exe is $size bytes, the limit is 4 MB"; exit 1; }
+      # Opening a folder changes the title from "open-iso-edit" to "(dot) open-iso-edit":
+      # that proves the window, the event loop and the background job all work.
+      - name: Start the .exe
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process dist/open-iso-edit-windows-x64.exe -ArgumentList packaging -PassThru
+          foreach ($i in 1..60) {
+            Start-Sleep -Milliseconds 500
+            $p.Refresh()
+            if ($p.HasExited) { throw "exited with code $($p.ExitCode)" }
+            if ($p.MainWindowTitle -like '?* open-iso-edit') { "Window is up"; $p.Kill(); exit 0 }
+          }
+          $p.Kill()
+          throw "no window with an opened folder, title: '$($p.MainWindowTitle)'"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows
@@ -48,12 +77,28 @@ jobs:
           mkdir dist
           packaging/appimage.sh dist/open-iso-edit-x86_64.AppImage
           ls -l dist
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth xdotool libxkbcommon-x11-0
+      # Same check as for the .exe above.
+      - name: Start the AppImage
+        timeout-minutes: 2
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          xvfb-run -a bash -c '
+            dist/open-iso-edit-x86_64.AppImage packaging & app=$!
+            for _ in {1..60}; do
+              sleep 0.5
+              kill -0 $app || { echo "::error::The app exited"; exit 1; }
+              if xdotool search --name "^[^ ]+ open-iso-edit$"; then echo "Window is up"; kill $app; exit 0; fi
+            done
+            echo "::error::No window with an opened folder"; exit 1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux
           path: dist/*
 
   publish:
+    if: github.event_name != 'pull_request'
     needs: [windows, linux]
     runs-on: ubuntu-latest
     # Only this job, which runs no build code, may write the release.

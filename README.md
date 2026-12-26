@@ -52,7 +52,7 @@ Prebuilt binaries are on the [Releases](https://github.com/SebastianK90/open-iso
 
 ## Build
 
-Requires Rust 1.88+ (`rustup` recommended).
+Requires Rust 1.95+ (`rustup` recommended).
 
 ```bash
 git clone https://github.com/SebastianK90/open-iso-edit

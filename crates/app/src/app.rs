@@ -439,9 +439,9 @@ impl App {
             }
             Done::Extracted(n, dest) => {
                 let msg = format!(
-                    "{} {} → {} ({:.1}s)",
+                    "{} {} {} ({:.1}s)",
                     human_size(n),
-                    tr!(l, "extracted", "extrahiert"),
+                    tr!(l, "extracted to", "extrahiert nach"),
                     dest.display(),
                     elapsed.as_secs_f32()
                 );
@@ -2412,3 +2412,7 @@ fn stat(ui: &mut egui::Ui, icon: &str, label: &str, value: &str) {
             ui.label(RichText::new(value).size(17.0).strong().color(text()));
         });
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod tests;

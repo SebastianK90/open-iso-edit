@@ -4,6 +4,7 @@ description = "Modern open-source ISO image editor"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 isocore = { path = "../isocore" }
