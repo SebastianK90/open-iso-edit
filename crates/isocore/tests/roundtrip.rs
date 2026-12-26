@@ -302,3 +302,131 @@ fn cancel_open_and_add() {
     ));
     fs::remove_dir_all(&d).unwrap();
 }
+
+/// Boot images that no file in the tree points at (common on Windows install discs) are kept
+/// byte for byte when an edited image is saved.
+#[test]
+fn hidden_boot_images_survive_rebuild() {
+    let d = tmp("hidden");
+    let bios: Vec<u8> = (0..2048u32).map(|i| (i % 251 + 1) as u8).collect();
+    // The catalog only says "1 sector" for the UEFI image; its real size is in the FAT header.
+    let mut fat: Vec<u8> = (0..8192u32).map(|i| (i % 241) as u8).collect();
+    fat[11..13].copy_from_slice(&512u16.to_le_bytes());
+    fat[19..21].copy_from_slice(&16u16.to_le_bytes());
+    fat[510..512].copy_from_slice(&[0x55, 0xAA]);
+    let blob = |b: &[u8]| BootImage::Blob(b.to_vec().into());
+    let mut p = Project::new();
+    p.boot = vec![
+        BootEntry {
+            image: blob(&bios),
+            ..BootEntry::bios(ROOT)
+        },
+        BootEntry {
+            image: blob(&fat),
+            ..BootEntry::efi(ROOT, 512)
+        },
+    ];
+    let iso = d.join("a.iso");
+    writer::write_iso(&p, &iso, Default::default(), &Progress::default()).unwrap();
+    for _ in 0..2 {
+        let mut q = Project::open(&iso).unwrap();
+        let got: Vec<&[u8]> = q
+            .boot
+            .iter()
+            .map(|b| match &b.image {
+                BootImage::Blob(b) => &b[..],
+                BootImage::Node(n) => panic!("unexpected file {}", q.path(*n)),
+            })
+            .collect();
+        assert!(got == [&bios[..], &fat[..]], "boot images changed");
+        q.new_dir(ROOT, &format!("dir{}", q.nodes.len())).unwrap();
+        writer::write_iso(&q, &iso, Default::default(), &Progress::default()).unwrap();
+    }
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// Cancelling or failing while saving over an image must leave that image untouched.
+#[test]
+fn failed_save_keeps_the_old_image() {
+    let d = tmp("failed-save");
+    fixture(&d.join("src"));
+    let iso = d.join("a.iso");
+    let p = Project::from_folder(&d.join("src")).unwrap();
+    writer::write_iso(&p, &iso, Default::default(), &Progress::default()).unwrap();
+    let before = fs::read(&iso).unwrap();
+
+    let mut q = Project::open(&iso).unwrap();
+    let pr = Progress::default();
+    pr.cancel();
+    let r = writer::write_iso(&q, &iso, Default::default(), &pr);
+    assert!(matches!(r, Err(isocore::Error::Cancelled)), "{r:?}");
+
+    // A file that was added and then deleted from the disk before saving.
+    fs::write(d.join("gone.bin"), vec![1u8; 5000]).unwrap();
+    q.add_local(ROOT, &d.join("gone.bin")).unwrap();
+    fs::remove_file(d.join("gone.bin")).unwrap();
+    let r = writer::write_iso(&q, &iso, Default::default(), &Progress::default());
+    assert!(r.is_err());
+
+    assert!(fs::read(&iso).unwrap() == before, "the old image changed");
+    assert!(!d.join("a.iso.part").exists(), "temporary file left behind");
+    fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn edit_rules() {
+    let d = tmp("edit-rules");
+    let w = |p: &str, data: &str| {
+        let p = d.join(p);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    };
+    w("one/dir/a.txt", "old");
+    w("one/dir/keep.txt", "keep");
+    w("two/dir/a.txt", "newer");
+    w("two/dir/sub/b.txt", "b");
+    let mut p = Project::from_folder(&d.join("one")).unwrap();
+    let dir = p.child_named(ROOT, "dir").unwrap();
+    let a = p.child_named(dir, "a.txt").unwrap();
+
+    // Names that are not valid or already taken are refused and change nothing.
+    let long = "x".repeat(256);
+    for bad in ["", ".", "..", "a/b", "a\0b", "keep.txt", &long] {
+        assert!(p.rename(a, bad).is_err(), "{bad:?}");
+        assert!(p.new_dir(dir, bad).is_err(), "{bad:?}");
+    }
+    assert!(p.rename(ROOT, "x").is_err());
+    p.rename(a, "a.txt").unwrap(); // its own name is fine
+    assert_eq!(p.stats(ROOT).files, 2);
+
+    // Adding a folder that exists merges it: same names are replaced, the rest stays.
+    p.add_local(ROOT, &d.join("two/dir")).unwrap();
+    let paths = |p: &Project| {
+        let mut v: Vec<_> = p.subtree(ROOT).iter().map(|&i| p.path(i)).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        paths(&p),
+        [
+            "/",
+            "/dir",
+            "/dir/a.txt",
+            "/dir/keep.txt",
+            "/dir/sub",
+            "/dir/sub/b.txt"
+        ]
+    );
+    assert_eq!(p.nodes[p.child_named(dir, "a.txt").unwrap()].size, 5);
+
+    // Removing a folder drops the boot entry and catalog inside it, and only those.
+    let keep = p.child_named(dir, "keep.txt").unwrap();
+    let other = p.new_dir(ROOT, "other").unwrap();
+    p.boot = vec![BootEntry::bios(keep), BootEntry::efi(other, 0)];
+    p.boot_catalog = Some(keep);
+    p.remove(dir);
+    assert!(matches!(p.boot[..], [BootEntry { image: BootImage::Node(n), .. }] if n == other));
+    assert_eq!(p.boot_catalog, None);
+    assert_eq!(paths(&p), ["/", "/other"]);
+    fs::remove_dir_all(&d).unwrap();
+}

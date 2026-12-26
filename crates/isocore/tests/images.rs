@@ -247,6 +247,63 @@ fn opens_images_from_other_tools() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+/// genisoimage moves folders nested deeper than eight levels to `rr_moved` and leaves links:
+/// they must show up at their real place again.
+#[test]
+fn relocated_deep_folders() {
+    if !have("genisoimage") {
+        return;
+    }
+    let d = tmp("deep");
+    let src = d.join("src");
+    write(&src, "1/2/3/4/5/6/7/8/9/10/deep.txt", b"deep");
+    write(&src, "1/2/3/4/5/6/7/8/side.txt", b"side");
+    let iso = d.join("deep.iso");
+    run(Command::new("genisoimage")
+        .args(["-quiet", "-R", "-o"])
+        .arg(&iso)
+        .arg(&src));
+    let p = Project::open(&iso).unwrap();
+    extract::extract(&p, &[ROOT], &d.join("x"), &Progress::default()).unwrap();
+    // The emptied helper folder itself is part of the image.
+    let _ = fs::remove_dir(d.join("x/rr_moved"));
+    same_tree(&src, &d.join("x"));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// Absolute, dotted and very long symlink targets survive our writer, read back by us and xorriso.
+#[test]
+fn symlink_targets_survive() {
+    let d = tmp("links");
+    let src = d.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let long = format!("{}/{}/end", "a".repeat(200), "b".repeat(255));
+    for (name, target) in [
+        ("absolute", "/usr/share/doc"),
+        ("root", "/"),
+        ("dot", "."),
+        ("dotted", "./x/../y"),
+        ("long", &long),
+    ] {
+        std::os::unix::fs::symlink(target, src.join(name)).unwrap();
+    }
+    let p = Project::from_folder(&src).unwrap();
+    let iso = d.join("links.iso");
+    writer::write_iso(&p, &iso, Default::default(), &Progress::default()).unwrap();
+    let q = Project::open(&iso).unwrap();
+    extract::extract(&q, &[ROOT], &d.join("x"), &Progress::default()).unwrap();
+    same_tree(&src, &d.join("x"));
+    if have("xorriso") {
+        run(Command::new("xorriso")
+            .args(["-osirrox", "on", "-indev"])
+            .arg(&iso)
+            .args(["-extract", "/"])
+            .arg(d.join("y")));
+        same_tree(&src, &d.join("y"));
+    }
+    fs::remove_dir_all(&d).unwrap();
+}
+
 // ---------------------------------------------------------------------------------------
 // 2. Damaged images
 

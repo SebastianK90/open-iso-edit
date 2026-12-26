@@ -258,7 +258,7 @@ struct Tex {
 }
 
 #[derive(Default)]
-struct Painter {
+pub struct Painter {
     textures: HashMap<TextureId, Tex>,
 }
 
@@ -289,7 +289,7 @@ fn blend(dst: &mut u32, [r, g, b, a]: [u32; 4]) {
 }
 
 impl Painter {
-    fn set(&mut self, delta: &TexturesDelta) {
+    pub fn set(&mut self, delta: &TexturesDelta) {
         for (id, d) in delta
             .set
             .iter()
@@ -320,13 +320,13 @@ impl Painter {
         }
     }
 
-    fn free(&mut self, delta: &TexturesDelta) {
+    pub fn free(&mut self, delta: &TexturesDelta) {
         for id in &delta.free {
             self.textures.remove(id);
         }
     }
 
-    fn paint(&self, buf: &mut [u32], w: usize, h: usize, ppp: f32, prims: &[ClippedPrimitive]) {
+    pub fn paint(&self, buf: &mut [u32], w: usize, h: usize, ppp: f32, prims: &[ClippedPrimitive]) {
         for p in prims {
             let Primitive::Mesh(mesh) = &p.primitive else {
                 continue;
