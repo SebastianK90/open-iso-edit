@@ -36,15 +36,15 @@ enum Done {
 }
 
 struct Job {
-    /// English and German, so a language switch while it runs still shows the right text.
-    label: [String; 2],
+    /// One text per language, so a language switch while it runs still shows the right text.
+    label: [String; 3],
     progress: Arc<Progress>,
     started: Instant,
     rx: Receiver<Done>,
 }
 
 fn spawn(
-    label: [String; 2],
+    label: [String; 3],
     ctx: &egui::Context,
     f: impl FnOnce(&Progress) -> Done + Send + 'static,
 ) -> Job {
@@ -178,7 +178,8 @@ impl App {
                 tr!(
                     self.lang,
                     "Please wait until the current task has finished, or cancel it",
-                    "Bitte warten, bis der laufende Vorgang fertig ist, oder ihn abbrechen"
+                    "Bitte warten, bis der laufende Vorgang fertig ist, oder ihn abbrechen",
+                    "Lütfen geçerli işlemin bitmesini bekleyin veya işlemi iptal edin"
                 ),
                 amber(),
             );
@@ -216,7 +217,12 @@ impl App {
             Pending::New => self.set_project(Project::new(), None),
             Pending::NewFromFolder => {
                 if let Some(d) = rfd::FileDialog::new()
-                    .set_title(tr!(self.lang, "Choose a folder", "Ordner wählen"))
+                    .set_title(tr!(
+                        self.lang,
+                        "Choose a folder",
+                        "Ordner wählen",
+                        "Klasör seçin"
+                    ))
                     .pick_folder()
                 {
                     self.load_folder(d, ctx);
@@ -225,12 +231,20 @@ impl App {
             Pending::Open(path) => {
                 let path = path.or_else(|| {
                     rfd::FileDialog::new()
-                        .set_title(tr!(self.lang, "Open disc image", "Abbild öffnen"))
+                        .set_title(tr!(
+                            self.lang,
+                            "Open disc image",
+                            "Abbild öffnen",
+                            "Disk görüntüsü aç"
+                        ))
                         .add_filter(
-                            tr!(self.lang, "Disc images", "Abbilder"),
+                            tr!(self.lang, "Disc images", "Abbilder", "Disk görüntüleri"),
                             &["iso", "img", "udf", "ISO", "IMG"],
                         )
-                        .add_filter(tr!(self.lang, "All files", "Alle Dateien"), &["*"])
+                        .add_filter(
+                            tr!(self.lang, "All files", "Alle Dateien", "Tüm dosyalar"),
+                            &["*"],
+                        )
                         .pick_file()
                 });
                 if let Some(p) = path {
@@ -249,6 +263,7 @@ impl App {
             [
                 format!("Reading {}", file_name(&d)),
                 format!("Lese {}", file_name(&d)),
+                format!("Okunuyor: {}", file_name(&d)),
             ],
             ctx,
             move |pr| match Project::from_folder_with(&d, pr) {
@@ -267,6 +282,7 @@ impl App {
             [
                 format!("Opening {}", file_name(&path)),
                 format!("Öffne {}", file_name(&path)),
+                format!("Açılıyor: {}", file_name(&path)),
             ],
             ctx,
             move |pr| match Project::open_with(&p2, pr) {
@@ -287,7 +303,12 @@ impl App {
             }
         );
         let mut dlg = rfd::FileDialog::new()
-            .set_title(tr!(self.lang, "Save ISO image", "ISO-Abbild speichern"))
+            .set_title(tr!(
+                self.lang,
+                "Save ISO image",
+                "ISO-Abbild speichern",
+                "ISO görüntüsünü kaydet"
+            ))
             .add_filter("ISO", &["iso"])
             .set_file_name(name);
         if let Some(dir) = self.file.as_ref().and_then(|f| f.parent()) {
@@ -299,6 +320,7 @@ impl App {
             [
                 format!("Writing {}", file_name(&out)),
                 format!("Schreibe {}", file_name(&out)),
+                format!("Yazılıyor: {}", file_name(&out)),
             ],
             ctx,
             move |pr| {
@@ -317,14 +339,23 @@ impl App {
     fn extract(&mut self, ids: Vec<NodeId>, ctx: &egui::Context) {
         let Some(p) = &self.project else { return };
         let Some(dest) = rfd::FileDialog::new()
-            .set_title(tr!(self.lang, "Extract to…", "Extrahieren nach…"))
+            .set_title(tr!(
+                self.lang,
+                "Extract to…",
+                "Extrahieren nach…",
+                "Şuraya ayıkla…"
+            ))
             .pick_folder()
         else {
             return;
         };
         let p = p.clone();
         self.job = Some(spawn(
-            ["Extracting".into(), "Extrahiere".into()],
+            [
+                "Extracting".into(),
+                "Extrahiere".into(),
+                "Ayıklanıyor".into(),
+            ],
             ctx,
             move |pr| match isocore::extract::extract(&p, &ids, &dest, pr) {
                 Ok(n) => Done::Extracted(n, dest),
@@ -342,14 +373,19 @@ impl App {
                 .set_title(tr!(
                     self.lang,
                     "Choose file to check",
-                    "Datei zum Prüfen wählen"
+                    "Datei zum Prüfen wählen",
+                    "Denetlenecek dosyayı seçin"
                 ))
                 .pick_file()
         });
         let Some(file) = file else { return };
         let f2 = file.clone();
         self.job = Some(spawn(
-            ["Calculating checksums".into(), "Berechne Prüfsummen".into()],
+            [
+                "Calculating checksums".into(),
+                "Berechne Prüfsummen".into(),
+                "Sağlama toplamları hesaplanıyor".into(),
+            ],
             ctx,
             move |pr| match isocore::hash::hash_file(&f2, pr) {
                 Ok(h) => Done::Hashed(h, f2),
@@ -366,7 +402,11 @@ impl App {
         // Work on a copy, so cancelling leaves the project as it was.
         let mut p = self.project.clone().unwrap_or_default();
         self.job = Some(spawn(
-            ["Adding files".into(), "Füge Dateien hinzu".into()],
+            [
+                "Adding files".into(),
+                "Füge Dateien hinzu".into(),
+                "Dosyalar ekleniyor".into(),
+            ],
             ctx,
             move |pr| {
                 let mut errs = vec![];
@@ -391,7 +431,12 @@ impl App {
         if n > 0 {
             let msg = format!(
                 "{n} {}",
-                tr!(self.lang, "item(s) removed", "Element(e) entfernt")
+                tr!(
+                    self.lang,
+                    "item(s) removed",
+                    "Element(e) entfernt",
+                    "öğe kaldırıldı"
+                )
             );
             self.toast(msg, amber());
         }
@@ -419,7 +464,10 @@ impl App {
                 self.selection.retain(|&id| attached(id));
                 self.project = Some(*p);
                 if errs.is_empty() {
-                    let msg = format!("{n} {}", tr!(l, "item(s) added", "Element(e) hinzugefügt"));
+                    let msg = format!(
+                        "{n} {}",
+                        tr!(l, "item(s) added", "Element(e) hinzugefügt", "öğe eklendi")
+                    );
                     self.toast(msg, green());
                 } else {
                     self.toast(errs.join("\n"), red());
@@ -428,7 +476,7 @@ impl App {
             Done::Saved(p, path, n) => {
                 let msg = format!(
                     "{} {} ({}, {:.1}s)",
-                    tr!(l, "Saved", "Gespeichert:"),
+                    tr!(l, "Saved", "Gespeichert:", "Kaydedildi:"),
                     file_name(&path),
                     human_size(n),
                     elapsed.as_secs_f32()
@@ -441,7 +489,7 @@ impl App {
                 let msg = format!(
                     "{} {} {} ({:.1}s)",
                     human_size(n),
-                    tr!(l, "extracted to", "extrahiert nach"),
+                    tr!(l, "extracted to", "extrahiert nach", "ayıklandı:"),
                     dest.display(),
                     elapsed.as_secs_f32()
                 );
@@ -455,7 +503,9 @@ impl App {
                 }
             }
             Done::Failed(e) => self.toast(e, red()),
-            Done::Cancelled => self.toast(tr!(l, "Cancelled", "Abgebrochen"), amber()),
+            Done::Cancelled => {
+                self.toast(tr!(l, "Cancelled", "Abgebrochen", "İptal edildi"), amber())
+            }
         }
     }
 
@@ -520,13 +570,16 @@ fn file_name(p: &Path) -> String {
 
 fn kind_label(l: Lang, n: &isocore::Node) -> String {
     match n.kind {
-        NodeKind::Dir => tr!(l, "Folder", "Ordner").into(),
-        NodeKind::Symlink => tr!(l, "Link", "Verknüpfung").into(),
+        NodeKind::Dir => tr!(l, "Folder", "Ordner", "Klasör").into(),
+        NodeKind::Symlink => tr!(l, "Link", "Verknüpfung", "Bağlantı").into(),
         NodeKind::File => match n.name.rsplit_once('.') {
-            Some((b, e)) if !b.is_empty() && e.len() <= 8 => {
-                format!("{} {}", e.to_uppercase(), tr!(l, "file", "-Datei")).replace(" -", "-")
-            }
-            _ => tr!(l, "File", "Datei").into(),
+            Some((b, e)) if !b.is_empty() && e.len() <= 8 => format!(
+                "{} {}",
+                e.to_uppercase(),
+                tr!(l, "file", "-Datei", "dosyası")
+            )
+            .replace(" -", "-"),
+            _ => tr!(l, "File", "Datei", "Dosya").into(),
         },
     }
 }
@@ -601,7 +654,8 @@ impl App {
                 tr!(
                     self.lang,
                     "Close the open dialog first, then drop again",
-                    "Bitte erst den offenen Dialog schließen und dann erneut ablegen"
+                    "Bitte erst den offenen Dialog schließen und dann erneut ablegen",
+                    "Önce açık olan pencereyi kapatın, sonra yeniden bırakın"
                 ),
                 amber(),
             );
@@ -749,14 +803,19 @@ impl App {
                             RichText::new(tr!(
                                 self.lang,
                                 "Untitled project",
-                                "Unbenanntes Projekt"
+                                "Unbenanntes Projekt",
+                                "Adsız proje"
                             ))
                             .color(weak())
                             .size(14.0),
                         );
                     }
                     if self.dirty() {
-                        theme::chip(ui, tr!(self.lang, "unsaved", "ungespeichert"), amber());
+                        theme::chip(
+                            ui,
+                            tr!(self.lang, "unsaved", "ungespeichert", "kaydedilmedi"),
+                            amber(),
+                        );
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if CSD {
@@ -770,12 +829,12 @@ impl App {
                         );
                         if ui
                             .add(egui::Button::new(RichText::new(ic::INFO).size(18.0)).frame(false))
-                            .on_hover_text(tr!(self.lang, "About", "Über"))
+                            .on_hover_text(tr!(self.lang, "About", "Über", "Hakkında"))
                             .clicked()
                         {
                             self.dialog = Dialog::About;
                         }
-                        for (l, code) in [(Lang::De, "DE"), (Lang::En, "EN")] {
+                        for (l, code) in [(Lang::Tr, "TR"), (Lang::De, "DE"), (Lang::En, "EN")] {
                             let sel = self.lang == l;
                             let b = egui::Button::new(
                                 RichText::new(code).size(12.0).strong().color(if sel {
@@ -799,9 +858,15 @@ impl App {
                         ui.label(RichText::new(ic::TRANSLATE).color(weak()).size(16.0));
                         ui.add_space(6.0);
                         let (icon, tip) = if theme::is_light() {
-                            (ic::MOON, tr!(self.lang, "Dark mode", "Dunkler Modus"))
+                            (
+                                ic::MOON,
+                                tr!(self.lang, "Dark mode", "Dunkler Modus", "Koyu tema"),
+                            )
                         } else {
-                            (ic::SUN, tr!(self.lang, "Light mode", "Heller Modus"))
+                            (
+                                ic::SUN,
+                                tr!(self.lang, "Light mode", "Heller Modus", "Açık tema"),
+                            )
                         };
                         if ui
                             .add(egui::Button::new(RichText::new(icon).size(17.0)).frame(false))
@@ -840,13 +905,18 @@ impl App {
             );
             resp.on_hover_text(tip).clicked()
         };
-        if btn(ui, ic::X, tr!(self.lang, "Close", "Schließen"), true) {
+        if btn(
+            ui,
+            ic::X,
+            tr!(self.lang, "Close", "Schließen", "Kapat"),
+            true,
+        ) {
             ui.send_viewport_cmd(V::Close);
         }
         let tip = if max {
-            tr!(self.lang, "Restore", "Wiederherstellen")
+            tr!(self.lang, "Restore", "Wiederherstellen", "Önceki boyut")
         } else {
-            tr!(self.lang, "Maximize", "Maximieren")
+            tr!(self.lang, "Maximize", "Maximieren", "Ekranı kapla")
         };
         if btn(ui, if max { ic::COPY } else { ic::SQUARE }, tip, false) {
             ui.send_viewport_cmd(V::Maximized(!max));
@@ -854,7 +924,7 @@ impl App {
         if btn(
             ui,
             ic::MINUS,
-            tr!(self.lang, "Minimize", "Minimieren"),
+            tr!(self.lang, "Minimize", "Minimieren", "Simge durumuna küçült"),
             false,
         ) {
             ui.send_viewport_cmd(V::Minimized(true));
@@ -928,7 +998,7 @@ impl App {
                         RichText::new(format!(
                             "{}  {}  {}",
                             ic::PLUS,
-                            tr!(l, "New", "Neu"),
+                            tr!(l, "New", "Neu", "Yeni"),
                             ic::CARET_DOWN
                         ))
                         .size(13.5),
@@ -937,7 +1007,7 @@ impl App {
                                 .button(format!(
                                     "{}  {}",
                                     ic::FILE_PLUS,
-                                    tr!(l, "Empty image", "Leeres Abbild")
+                                    tr!(l, "Empty image", "Leeres Abbild", "Boş görüntü")
                                 ))
                                 .clicked()
                             {
@@ -947,7 +1017,12 @@ impl App {
                                 .button(format!(
                                     "{}  {}",
                                     ic::FOLDER_OPEN,
-                                    tr!(l, "Image from folder…", "Abbild aus Ordner…")
+                                    tr!(
+                                        l,
+                                        "Image from folder…",
+                                        "Abbild aus Ordner…",
+                                        "Klasörden görüntü…"
+                                    )
                                 ))
                                 .clicked()
                             {
@@ -958,9 +1033,9 @@ impl App {
                     if Self::tool(
                         ui,
                         ic::FOLDER_OPEN,
-                        tr!(l, "Open", "Öffnen"),
+                        tr!(l, "Open", "Öffnen", "Aç"),
                         idle,
-                        tr!(l, "Ctrl+O", "Strg+O"),
+                        tr!(l, "Ctrl+O", "Strg+O", "Ctrl+O"),
                     ) {
                         self.guard(Pending::Open(None), &ctx);
                     }
@@ -983,7 +1058,7 @@ impl App {
                                 .button(format!(
                                     "{}  {}",
                                     ic::TRASH,
-                                    tr!(l, "Clear list", "Liste leeren")
+                                    tr!(l, "Clear list", "Liste leeren", "Listeyi temizle")
                                 ))
                                 .clicked()
                             {
@@ -995,14 +1070,15 @@ impl App {
                         .on_hover_text(tr!(
                             l,
                             "Recently opened",
-                            "Zuletzt geöffnet"
+                            "Zuletzt geöffnet",
+                            "Son açılanlar"
                         ));
                     });
                     let save = egui::Button::new(
                         RichText::new(format!(
                             "{}  {}",
                             ic::FLOPPY_DISK,
-                            tr!(l, "Save ISO", "ISO speichern")
+                            tr!(l, "Save ISO", "ISO speichern", "ISO kaydet")
                         ))
                         .size(13.5)
                         .color(Color32::WHITE),
@@ -1011,7 +1087,7 @@ impl App {
                     .corner_radius(CornerRadius::same(8));
                     if ui
                         .add_enabled(has && idle, save)
-                        .on_hover_text(tr!(l, "Ctrl+S", "Strg+S"))
+                        .on_hover_text(tr!(l, "Ctrl+S", "Strg+S", "Ctrl+S"))
                         .clicked()
                     {
                         self.save(&ctx);
@@ -1020,12 +1096,13 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::FILE_PLUS,
-                        tr!(l, "Add files", "Dateien hinzufügen"),
+                        tr!(l, "Add files", "Dateien hinzufügen", "Dosya ekle"),
                         idle,
                         tr!(
                             l,
                             "Add files to the current folder (or drop them here)",
-                            "Dateien zum aktuellen Ordner hinzufügen (oder hierher ziehen)"
+                            "Dateien zum aktuellen Ordner hinzufügen (oder hierher ziehen)",
+                            "Geçerli klasöre dosya ekleyin (veya buraya sürükleyin)"
                         ),
                         compact,
                     ) && let Some(f) = rfd::FileDialog::new().pick_files()
@@ -1035,7 +1112,7 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::TRAY_ARROW_DOWN,
-                        tr!(l, "Add folder", "Ordner hinzufügen"),
+                        tr!(l, "Add folder", "Ordner hinzufügen", "Klasör ekle"),
                         idle,
                         "",
                         compact,
@@ -1046,7 +1123,7 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::FOLDER_SIMPLE_PLUS,
-                        tr!(l, "New folder", "Neuer Ordner"),
+                        tr!(l, "New folder", "Neuer Ordner", "Yeni klasör"),
                         has && idle,
                         "",
                         compact,
@@ -1057,7 +1134,7 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::PENCIL_SIMPLE,
-                        tr!(l, "Rename", "Umbenennen"),
+                        tr!(l, "Rename", "Umbenennen", "Yeniden adlandır"),
                         one && idle,
                         "F2",
                         compact,
@@ -1071,7 +1148,7 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::TRASH,
-                        tr!(l, "Delete", "Löschen"),
+                        tr!(l, "Delete", "Löschen", "Sil"),
                         !self.selection.is_empty() && idle,
                         "Del",
                         compact,
@@ -1082,12 +1159,13 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::EXPORT,
-                        tr!(l, "Extract", "Extrahieren"),
+                        tr!(l, "Extract", "Extrahieren", "Ayıkla"),
                         has && idle,
                         tr!(
                             l,
                             "Extract selection (or current folder) – Ctrl+E",
-                            "Auswahl (oder aktuellen Ordner) extrahieren – Strg+E"
+                            "Auswahl (oder aktuellen Ordner) extrahieren – Strg+E",
+                            "Seçimi (veya geçerli klasörü) ayıkla – Ctrl+E"
                         ),
                         tight,
                     ) {
@@ -1101,7 +1179,7 @@ impl App {
                     if Self::tool_c(
                         ui,
                         ic::FINGERPRINT,
-                        tr!(l, "Checksums", "Prüfsummen"),
+                        tr!(l, "Checksums", "Prüfsummen", "Sağlama toplamları"),
                         idle,
                         "MD5 · SHA-1 · SHA-256 · CRC32",
                         tight,
@@ -1115,7 +1193,7 @@ impl App {
                                     .hint_text(format!(
                                         "{}  {}",
                                         ic::MAGNIFYING_GLASS,
-                                        tr!(l, "Search…", "Suchen…")
+                                        tr!(l, "Search…", "Suchen…", "Ara…")
                                     ))
                                     .desired_width(if tight { 150.0 } else { 240.0 })
                                     .margin(Margin::symmetric(10, 6)),
@@ -1143,9 +1221,9 @@ impl App {
                         let stats = format!(
                             "{} {} · {} {} · {}",
                             s.files,
-                            tr!(l, "files", "Dateien"),
+                            tr!(l, "files", "Dateien", "dosya"),
                             s.dirs,
-                            tr!(l, "folders", "Ordner"),
+                            tr!(l, "folders", "Ordner", "klasör"),
                             human_size(s.bytes)
                         );
                         let sel = (!self.selection.is_empty()).then(|| {
@@ -1153,13 +1231,13 @@ impl App {
                             format!(
                                 "· {} {} ({})",
                                 self.selection.len(),
-                                tr!(l, "selected", "ausgewählt"),
+                                tr!(l, "selected", "ausgewählt", "seçili"),
                                 human_size(b)
                             )
                         });
                         (stats, sel)
                     }
-                    None => (tr!(l, "Ready", "Bereit").to_string(), None),
+                    None => (tr!(l, "Ready", "Bereit", "Hazır").to_string(), None),
                 };
                 let text_w = |t: &str| {
                     ui.painter()
@@ -1176,7 +1254,7 @@ impl App {
                     if let Some(job) = &self.job {
                         if ui
                             .add(egui::Button::new(RichText::new(ic::X).color(red())).frame(false))
-                            .on_hover_text(tr!(l, "Cancel", "Abbrechen"))
+                            .on_hover_text(tr!(l, "Cancel", "Abbrechen", "İptal"))
                             .clicked()
                         {
                             job.progress.cancel();
@@ -1234,9 +1312,12 @@ impl App {
                         } else if done > 0 {
                             // Total unknown (opening, adding folders): count entries instead.
                             ui.label(
-                                RichText::new(format!("{done} {}", tr!(l, "entries", "Einträge")))
-                                    .size(12.5)
-                                    .strong(),
+                                RichText::new(format!(
+                                    "{done} {}",
+                                    tr!(l, "entries", "Einträge", "girdi")
+                                ))
+                                .size(12.5)
+                                .strong(),
                             );
                         }
                         let lw = (ui.available_width() - stats_w - 24.0).max(80.0);
@@ -1246,12 +1327,11 @@ impl App {
                             |ui| {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(&job.label[(l == Lang::De) as usize])
-                                            .size(12.5),
+                                        RichText::new(&job.label[l as usize]).size(12.5),
                                     )
                                     .truncate(),
                                 )
-                                .on_hover_text(&job.label[(l == Lang::De) as usize]);
+                                .on_hover_text(&job.label[l as usize]);
                             },
                         );
                         ui.add(egui::Spinner::new().size(14.0).color(cyan()));
@@ -1284,7 +1364,7 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new(tr!(self.lang, "FOLDERS", "ORDNER"))
+                    RichText::new(tr!(self.lang, "FOLDERS", "ORDNER", "KLASÖRLER"))
                         .size(11.0)
                         .color(weak())
                         .strong(),
@@ -1400,7 +1480,7 @@ impl App {
                 }
                 let p = self.project.as_mut().unwrap();
                 theme::card(ui, |ui| {
-                    ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME")).size(11.0).color(weak()).strong());
+                    ui.label(RichText::new(tr!(l, "VOLUME LABEL", "DATENTRÄGER-NAME", "BİRİM ETİKETİ")).size(11.0).color(weak()).strong());
                     let r = ui.add(egui::TextEdit::singleline(&mut p.volume_label).desired_width(f32::INFINITY).font(egui::FontId::proportional(13.0)).margin(Margin::symmetric(8, 6)));
                     if r.changed() {
                         p.dirty = true;
@@ -1409,13 +1489,13 @@ impl App {
                     let s = p.stats(ROOT);
                     let est = s.bytes + (s.files + s.dirs) * 2048 + 64 * 1024;
                     ui.columns(2, |c| {
-                        stat(&mut c[0], ic::FILE, tr!(l, "Files", "Dateien"), &s.files.to_string());
-                        stat(&mut c[1], ic::FOLDERS, tr!(l, "Folders", "Ordner"), &s.dirs.to_string());
+                        stat(&mut c[0], ic::FILE, tr!(l, "Files", "Dateien", "Dosya"), &s.files.to_string());
+                        stat(&mut c[1], ic::FOLDERS, tr!(l, "Folders", "Ordner", "Klasör"), &s.dirs.to_string());
                     });
                     ui.add_space(4.0);
                     ui.columns(2, |c| {
-                        stat(&mut c[0], ic::PACKAGE, tr!(l, "Content", "Inhalt"), &human_size(s.bytes));
-                        stat(&mut c[1], ic::DISC, tr!(l, "Image (est.)", "Abbild (ca.)"), &human_size(est));
+                        stat(&mut c[0], ic::PACKAGE, tr!(l, "Content", "Inhalt", "İçerik"), &human_size(s.bytes));
+                        stat(&mut c[1], ic::DISC, tr!(l, "Image (est.)", "Abbild (ca.)", "ISO (yakl.)"), &human_size(est));
                     });
                     ui.add_space(8.0);
                     // Media fill indicator.
@@ -1423,7 +1503,7 @@ impl App {
                     let (name, cap) = media.iter().copied().find(|(_, c)| est <= *c).unwrap_or(("BD 50 GB", 50_050_629_632));
                     let f = (est as f32 / cap as f32).min(1.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{} {name}", tr!(l, "Fits on", "Passt auf"))).size(12.0).color(weak()));
+                        ui.label(RichText::new(format!("{} {name}", tr!(l, "Fits on", "Passt auf", "Sığdığı disk:"))).size(12.0).color(weak()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(format!("{:.0}%", f * 100.0)).size(12.0).color(weak())));
                     });
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
@@ -1432,7 +1512,7 @@ impl App {
                 });
                 ui.add_space(10.0);
                 theme::card(ui, |ui| {
-                    ui.label(RichText::new(tr!(l, "FILE SYSTEMS", "DATEISYSTEME")).size(11.0).color(weak()).strong());
+                    ui.label(RichText::new(tr!(l, "FILE SYSTEMS", "DATEISYSTEME", "DOSYA SİSTEMLERİ")).size(11.0).color(weak()).strong());
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
                         if p.info.filesystems.is_empty() {
@@ -1445,23 +1525,23 @@ impl App {
                             theme::chip(ui, f, c);
                         }
                         if p.info.hybrid {
-                            theme::chip(ui, tr!(l, "Hybrid (USB bootable)", "Hybrid (USB-bootfähig)"), amber());
+                            theme::chip(ui, tr!(l, "Hybrid (USB bootable)", "Hybrid (USB-bootfähig)", "Hibrit (USB'den önyüklenebilir)"), amber());
                         }
                     });
                     if !p.info.filesystems.is_empty() {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} {}", tr!(l, "Showing tree from", "Angezeigter Baum:"), p.info.tree_source)).size(12.0).color(weak()));
+                        ui.label(RichText::new(format!("{} {}", tr!(l, "Showing tree from", "Angezeigter Baum:", "Gösterilen ağaç:"), p.info.tree_source)).size(12.0).color(weak()));
                     } else {
-                        ui.label(RichText::new(tr!(l, "Will be written as ISO 9660 + Joliet + Rock Ridge", "Wird als ISO 9660 + Joliet + Rock Ridge geschrieben")).size(12.0).color(weak()));
+                        ui.label(RichText::new(tr!(l, "Will be written as ISO 9660 + Joliet + Rock Ridge", "Wird als ISO 9660 + Joliet + Rock Ridge geschrieben", "ISO 9660 + Joliet + Rock Ridge olarak yazılacak")).size(12.0).color(weak()));
                     }
                 });
                 ui.add_space(10.0);
                 theme::card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(tr!(l, "BOOT (EL TORITO)", "BOOT (EL TORITO)")).size(11.0).color(weak()).strong());
+                        ui.label(RichText::new(tr!(l, "BOOT (EL TORITO)", "BOOT (EL TORITO)", "ÖNYÜKLEME (EL TORITO)")).size(11.0).color(weak()).strong());
                     });
                     if p.boot.is_empty() {
-                        ui.label(RichText::new(tr!(l, "Not bootable. Right-click a boot image in the file list to add one.", "Nicht bootfähig. Rechtsklick auf ein Boot-Abbild in der Dateiliste, um es hinzuzufügen.")).size(12.5).color(weak()));
+                        ui.label(RichText::new(tr!(l, "Not bootable. Right-click a boot image in the file list to add one.", "Nicht bootfähig. Rechtsklick auf ein Boot-Abbild in der Dateiliste, um es hinzuzufügen.", "Önyüklenebilir değil. Eklemek için dosya listesinde bir önyükleme görüntüsüne sağ tıklayın.")).size(12.5).color(weak()));
                     }
                     let mut remove = None;
                     for (i, b) in p.boot.iter().enumerate() {
@@ -1469,7 +1549,7 @@ impl App {
                             theme::chip(ui, b.platform_name(), if b.platform == isocore::boot::PLATFORM_EFI { cyan() } else { green() });
                             let what = match b.image {
                                 BootImage::Node(n) => p.path(n),
-                                BootImage::Blob(ref d) => format!("{} ({})", tr!(l, "hidden image", "verstecktes Abbild"), human_size(d.len() as u64)),
+                                BootImage::Blob(ref d) => format!("{} ({})", tr!(l, "hidden image", "verstecktes Abbild", "gizli görüntü"), human_size(d.len() as u64)),
                             };
                             ui.add(egui::Label::new(RichText::new(what).size(12.5)).truncate()).on_hover_text(format!("{} · {} × 512 B{}", b.media_name(), b.sector_count, if b.boot_info_table { " · boot-info-table" } else { "" }));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1485,13 +1565,13 @@ impl App {
                     }
                     if p.info.hybrid {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("{} {}", ic::WARNING, tr!(l, "The hybrid MBR is not kept when saving; use the original image for USB boot.", "Der Hybrid-MBR wird beim Speichern nicht übernommen; für USB-Boot das Originalabbild verwenden."))).size(12.0).color(amber()));
+                        ui.label(RichText::new(format!("{} {}", ic::WARNING, tr!(l, "The hybrid MBR is not kept when saving; use the original image for USB boot.", "Der Hybrid-MBR wird beim Speichern nicht übernommen; für USB-Boot das Originalabbild verwenden.", "Kaydederken hibrit MBR korunmaz; USB'den önyüklemek için özgün görüntüyü kullanın."))).size(12.0).color(amber()));
                     }
                 });
                 if !p.info.volume_id.is_empty() || p.info.created.is_some() {
                     ui.add_space(10.0);
                     theme::card(ui, |ui| {
-                        ui.label(RichText::new(tr!(l, "DETAILS", "DETAILS")).size(11.0).color(weak()).strong());
+                        ui.label(RichText::new(tr!(l, "DETAILS", "DETAILS", "AYRINTILAR")).size(11.0).color(weak()).strong());
                         egui::Grid::new("details").num_columns(2).spacing(vec2(10.0, 4.0)).show(ui, |ui| {
                             let mut row = |k: &str, v: String| {
                                 if !v.is_empty() {
@@ -1500,14 +1580,14 @@ impl App {
                                     ui.end_row();
                                 }
                             };
-                            row(tr!(l, "Image size", "Abbildgröße"), human_size(p.info.file_size));
-                            row(tr!(l, "Sectors", "Sektoren"), p.info.block_count.to_string());
+                            row(tr!(l, "Image size", "Abbildgröße", "Görüntü boyutu"), human_size(p.info.file_size));
+                            row(tr!(l, "Sectors", "Sektoren", "Sektör"), p.info.block_count.to_string());
                             row("System", p.info.system_id.clone());
-                            row(tr!(l, "Publisher", "Herausgeber"), p.info.publisher.clone());
-                            row(tr!(l, "Preparer", "Ersteller"), p.info.preparer.clone());
-                            row(tr!(l, "Application", "Anwendung"), p.info.application.clone());
-                            row(tr!(l, "Created", "Erstellt"), p.info.created.map(isocore::time::format).unwrap_or_default());
-                            row(tr!(l, "Modified", "Geändert"), p.info.modified.map(isocore::time::format).unwrap_or_default());
+                            row(tr!(l, "Publisher", "Herausgeber", "Yayımcı"), p.info.publisher.clone());
+                            row(tr!(l, "Preparer", "Ersteller", "Hazırlayan"), p.info.preparer.clone());
+                            row(tr!(l, "Application", "Anwendung", "Uygulama"), p.info.application.clone());
+                            row(tr!(l, "Created", "Erstellt", "Oluşturma"), p.info.created.map(isocore::time::format).unwrap_or_default());
+                            row(tr!(l, "Modified", "Geändert", "Değiştirme"), p.info.modified.map(isocore::time::format).unwrap_or_default());
                         });
                     });
                 }
@@ -1558,7 +1638,12 @@ impl App {
                     up.is_some(),
                     egui::Button::new(RichText::new(ic::ARROW_UP).size(15.0)).fill(bg2()),
                 )
-                .on_hover_text(tr!(l, "Up (Backspace)", "Nach oben (Rücktaste)"))
+                .on_hover_text(tr!(
+                    l,
+                    "Up (Backspace)",
+                    "Nach oben (Rücktaste)",
+                    "Yukarı (Backspace)"
+                ))
                 .clicked()
             {
                 self.cwd = up.unwrap();
@@ -1621,9 +1706,14 @@ impl App {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(if searching {
-                        tr!(l, "No matches", "Keine Treffer")
+                        tr!(l, "No matches", "Keine Treffer", "Eşleşme yok")
                     } else {
-                        tr!(l, "This folder is empty", "Dieser Ordner ist leer")
+                        tr!(
+                            l,
+                            "This folder is empty",
+                            "Dieser Ordner ist leer",
+                            "Bu klasör boş"
+                        )
                     })
                     .size(16.0)
                     .color(weak()),
@@ -1633,7 +1723,8 @@ impl App {
                         RichText::new(tr!(
                             l,
                             "Drop files here or use “Add files”.",
-                            "Dateien hierher ziehen oder „Dateien hinzufügen“ nutzen."
+                            "Dateien hierher ziehen oder „Dateien hinzufügen“ nutzen.",
+                            "Dosyaları buraya sürükleyin veya “Dosya ekle” düğmesini kullanın."
                         ))
                         .color(weak()),
                     );
@@ -1708,10 +1799,19 @@ impl App {
                     tb = tb.column(Column::initial(128.0).at_least(90.0).clip(true));
                 }
                 tb.header(28.0, |mut h| {
-                    h.col(|ui| header(ui, &mut sort, SortBy::Name, tr!(l, "NAME", "NAME")));
-                    h.col(|ui| header(ui, &mut sort, SortBy::Size, tr!(l, "SIZE", "GRÖSSE")));
+                    h.col(|ui| header(ui, &mut sort, SortBy::Name, tr!(l, "NAME", "NAME", "AD")));
+                    h.col(|ui| {
+                        header(
+                            ui,
+                            &mut sort,
+                            SortBy::Size,
+                            tr!(l, "SIZE", "GRÖSSE", "BOYUT"),
+                        )
+                    });
                     if show_type {
-                        h.col(|ui| header(ui, &mut sort, SortBy::Type, tr!(l, "TYPE", "TYP")));
+                        h.col(|ui| {
+                            header(ui, &mut sort, SortBy::Type, tr!(l, "TYPE", "TYP", "TÜR"))
+                        });
                     }
                     if show_date {
                         h.col(|ui| {
@@ -1719,7 +1819,7 @@ impl App {
                                 ui,
                                 &mut sort,
                                 SortBy::Modified,
-                                tr!(l, "MODIFIED", "GEÄNDERT"),
+                                tr!(l, "MODIFIED", "GEÄNDERT", "DEĞİŞTİRME"),
                             )
                         });
                     }
@@ -1761,9 +1861,9 @@ impl App {
                                     "{} {}",
                                     n.children.len(),
                                     if n.children.len() == 1 {
-                                        tr!(l, "item", "Element")
+                                        tr!(l, "item", "Element", "öğe")
                                     } else {
-                                        tr!(l, "items", "Elemente")
+                                        tr!(l, "items", "Elemente", "öğe")
                                     }
                                 )
                             } else {
@@ -1801,7 +1901,7 @@ impl App {
                                     .button(format!(
                                         "{}  {}",
                                         ic::FOLDER_OPEN,
-                                        tr!(l, "Open", "Öffnen")
+                                        tr!(l, "Open", "Öffnen", "Aç")
                                     ))
                                     .clicked()
                             {
@@ -1811,7 +1911,7 @@ impl App {
                                 .button(format!(
                                     "{}  {}",
                                     ic::EXPORT,
-                                    tr!(l, "Extract…", "Extrahieren…")
+                                    tr!(l, "Extract…", "Extrahieren…", "Ayıkla…")
                                 ))
                                 .clicked()
                             {
@@ -1821,14 +1921,18 @@ impl App {
                                 .button(format!(
                                     "{}  {}",
                                     ic::PENCIL_SIMPLE,
-                                    tr!(l, "Rename", "Umbenennen")
+                                    tr!(l, "Rename", "Umbenennen", "Yeniden adlandır")
                                 ))
                                 .clicked()
                             {
                                 ctx_action = Some((id, "rename"));
                             }
                             if ui
-                                .button(format!("{}  {}", ic::TRASH, tr!(l, "Delete", "Löschen")))
+                                .button(format!(
+                                    "{}  {}",
+                                    ic::TRASH,
+                                    tr!(l, "Delete", "Löschen", "Sil")
+                                ))
                                 .clicked()
                             {
                                 ctx_action = Some((id, "delete"));
@@ -1842,7 +1946,8 @@ impl App {
                                         tr!(
                                             l,
                                             "Use as BIOS boot image",
-                                            "Als BIOS-Boot-Abbild verwenden"
+                                            "Als BIOS-Boot-Abbild verwenden",
+                                            "BIOS önyükleme görüntüsü olarak kullan"
                                         )
                                     ))
                                     .clicked()
@@ -1856,7 +1961,8 @@ impl App {
                                         tr!(
                                             l,
                                             "Use as UEFI boot image",
-                                            "Als UEFI-Boot-Abbild verwenden"
+                                            "Als UEFI-Boot-Abbild verwenden",
+                                            "UEFI önyükleme görüntüsü olarak kullan"
                                         )
                                     ))
                                     .clicked()
@@ -1957,7 +2063,8 @@ impl App {
                 RichText::new(tr!(
                     l,
                     "Create, edit, extract and burn disc images. Fast.",
-                    "Abbilder erstellen, bearbeiten, extrahieren und brennen. Schnell."
+                    "Abbilder erstellen, bearbeiten, extrahieren und brennen. Schnell.",
+                    "Disk görüntüleri oluşturun, düzenleyin, ayıklayın ve diske yazın. Hızlı."
                 ))
                 .size(15.0)
                 .color(weak()),
@@ -2012,7 +2119,7 @@ impl App {
                     if big(
                         ui,
                         ic::FOLDER_OPEN,
-                        tr!(l, "Open image", "Abbild öffnen"),
+                        tr!(l, "Open image", "Abbild öffnen", "Görüntü aç"),
                         "ISO · UDF · IMG",
                         violet(),
                     ) {
@@ -2021,8 +2128,8 @@ impl App {
                     if big(
                         ui,
                         ic::FOLDERS,
-                        tr!(l, "From folder", "Aus Ordner"),
-                        tr!(l, "build a new ISO", "neue ISO bauen"),
+                        tr!(l, "From folder", "Aus Ordner", "Klasörden"),
+                        tr!(l, "build a new ISO", "neue ISO bauen", "yeni ISO oluştur"),
                         cyan(),
                     ) {
                         self.run_pending(Pending::NewFromFolder, &ctx);
@@ -2030,8 +2137,13 @@ impl App {
                     if big(
                         ui,
                         ic::FILE_PLUS,
-                        tr!(l, "Empty project", "Leeres Projekt"),
-                        tr!(l, "add files later", "Dateien später"),
+                        tr!(l, "Empty project", "Leeres Projekt", "Boş proje"),
+                        tr!(
+                            l,
+                            "add files later",
+                            "Dateien später",
+                            "dosyaları sonra ekle"
+                        ),
                         green(),
                     ) {
                         self.run_pending(Pending::New, &ctx);
@@ -2039,7 +2151,7 @@ impl App {
                     if big(
                         ui,
                         ic::FINGERPRINT,
-                        tr!(l, "Verify file", "Datei prüfen"),
+                        tr!(l, "Verify file", "Datei prüfen", "Dosya doğrula"),
                         "SHA-256 · MD5",
                         amber(),
                     ) {
@@ -2055,7 +2167,8 @@ impl App {
                     tr!(
                         l,
                         "or drop an ISO file anywhere in this window",
-                        "oder eine ISO-Datei einfach in dieses Fenster ziehen"
+                        "oder eine ISO-Datei einfach in dieses Fenster ziehen",
+                        "veya bir ISO dosyasını bu pencereye sürükleyin"
                     )
                 ))
                 .color(weak()),
@@ -2091,10 +2204,16 @@ impl App {
             tr!(
                 self.lang,
                 "Drop to add to the current folder",
-                "Loslassen, um zum aktuellen Ordner hinzuzufügen"
+                "Loslassen, um zum aktuellen Ordner hinzuzufügen",
+                "Geçerli klasöre eklemek için bırakın"
             )
         } else {
-            tr!(self.lang, "Drop to open", "Loslassen zum Öffnen")
+            tr!(
+                self.lang,
+                "Drop to open",
+                "Loslassen zum Öffnen",
+                "Açmak için bırakın"
+            )
         };
         painter.text(
             inner.center() + vec2(0.0, 30.0),
@@ -2161,9 +2280,9 @@ impl App {
                 let r = egui::Modal::new(egui::Id::unique("name")).show(ctx, |ui| {
                     ui.set_width(380.0);
                     ui.heading(if rename {
-                        tr!(l, "Rename", "Umbenennen")
+                        tr!(l, "Rename", "Umbenennen", "Yeniden adlandır")
                     } else {
-                        tr!(l, "New folder", "Neuer Ordner")
+                        tr!(l, "New folder", "Neuer Ordner", "Yeni klasör")
                     });
                     ui.add_space(8.0);
                     let te = ui.add(
@@ -2182,7 +2301,8 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(tr!(l, "OK", "OK")).color(Color32::WHITE),
+                                    RichText::new(tr!(l, "OK", "OK", "Tamam"))
+                                        .color(Color32::WHITE),
                                 )
                                 .fill(violet()),
                             )
@@ -2190,7 +2310,7 @@ impl App {
                         {
                             ok = true;
                         }
-                        if ui.button(tr!(l, "Cancel", "Abbrechen")).clicked() {
+                        if ui.button(tr!(l, "Cancel", "Abbrechen", "İptal")).clicked() {
                             close = true;
                         }
                     });
@@ -2227,7 +2347,7 @@ impl App {
                     ui.set_width(620.0);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(ic::FINGERPRINT).size(22.0).color(cyan()));
-                        ui.heading(tr!(l, "Checksums", "Prüfsummen"));
+                        ui.heading(tr!(l, "Checksums", "Prüfsummen", "Sağlama toplamları"));
                     });
                     ui.label(RichText::new(file.display().to_string()).color(weak()));
                     ui.add_space(10.0);
@@ -2245,7 +2365,7 @@ impl App {
                                 ui.label(RichText::new(v.as_str()).monospace().color(text()));
                                 if ui
                                     .add(egui::Button::new(ic::COPY).frame(false))
-                                    .on_hover_text(tr!(l, "Copy", "Kopieren"))
+                                    .on_hover_text(tr!(l, "Copy", "Kopieren", "Kopyala"))
                                     .clicked()
                                 {
                                     ui.ctx().copy_text(v.clone());
@@ -2257,7 +2377,8 @@ impl App {
                     ui.label(tr!(
                         l,
                         "Compare with a published checksum:",
-                        "Mit veröffentlichter Prüfsumme vergleichen:"
+                        "Mit veröffentlichter Prüfsumme vergleichen:",
+                        "Yayımlanan sağlama toplamıyla karşılaştırın:"
                     ));
                     ui.add(
                         egui::TextEdit::singleline(compare)
@@ -2271,7 +2392,7 @@ impl App {
                                 RichText::new(format!(
                                     "{}  {} {alg}",
                                     ic::SEAL_CHECK,
-                                    tr!(l, "Match:", "Stimmt überein:")
+                                    tr!(l, "Match:", "Stimmt überein:", "Eşleşti:")
                                 ))
                                 .color(green())
                                 .strong(),
@@ -2280,7 +2401,7 @@ impl App {
                                 RichText::new(format!(
                                     "{}  {}",
                                     ic::WARNING,
-                                    tr!(l, "No match", "Keine Übereinstimmung")
+                                    tr!(l, "No match", "Keine Übereinstimmung", "Eşleşme yok")
                                 ))
                                 .color(red())
                                 .strong(),
@@ -2289,7 +2410,7 @@ impl App {
                     }
                     ui.add_space(8.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(tr!(l, "Close", "Schließen")).clicked() {
+                        if ui.button(tr!(l, "Close", "Schließen", "Kapat")).clicked() {
                             close = true;
                         }
                     });
@@ -2303,14 +2424,16 @@ impl App {
                     ui.heading(tr!(
                         l,
                         "Discard unsaved changes?",
-                        "Ungespeicherte Änderungen verwerfen?"
+                        "Ungespeicherte Änderungen verwerfen?",
+                        "Kaydedilmemiş değişiklikler atılsın mı?"
                     ));
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(tr!(
                             l,
                             "Your changes to this image have not been saved yet.",
-                            "Deine Änderungen an diesem Abbild sind noch nicht gespeichert."
+                            "Deine Änderungen an diesem Abbild sind noch nicht gespeichert.",
+                            "Bu görüntüdeki değişiklikleriniz henüz kaydedilmedi."
                         ))
                         .color(weak()),
                     );
@@ -2319,8 +2442,13 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(tr!(l, "Discard", "Verwerfen"))
-                                        .color(Color32::WHITE),
+                                    RichText::new(tr!(
+                                        l,
+                                        "Discard",
+                                        "Verwerfen",
+                                        "Değişiklikleri at"
+                                    ))
+                                    .color(Color32::WHITE),
                                 )
                                 .fill(red()),
                             )
@@ -2328,7 +2456,7 @@ impl App {
                         {
                             choice = Some(true);
                         }
-                        if ui.button(tr!(l, "Cancel", "Abbrechen")).clicked() {
+                        if ui.button(tr!(l, "Cancel", "Abbrechen", "İptal")).clicked() {
                             choice = Some(false);
                         }
                     });
@@ -2356,7 +2484,7 @@ impl App {
                         ui.label(
                             RichText::new(format!(
                                 "{} {}",
-                                tr!(l, "Version", "Version"),
+                                tr!(l, "Version", "Version", "Sürüm"),
                                 env!("CARGO_PKG_VERSION")
                             ))
                             .color(weak()),
@@ -2365,7 +2493,8 @@ impl App {
                         ui.label(tr!(
                             l,
                             "A fast, open-source disc image editor written in Rust.",
-                            "Ein schneller Open-Source-Editor für Abbilder, geschrieben in Rust."
+                            "Ein schneller Open-Source-Editor für Abbilder, geschrieben in Rust.",
+                            "Rust ile yazılmış hızlı, açık kaynaklı disk görüntüsü düzenleyicisi."
                         ));
                         ui.label(
                             RichText::new("ISO 9660 · Joliet · Rock Ridge · UDF · El Torito")
@@ -2374,12 +2503,17 @@ impl App {
                         );
                         ui.add_space(6.0);
                         ui.label(
-                            RichText::new(tr!(l, "Licensed under the MIT license", "Lizenz: MIT"))
-                                .color(weak())
-                                .size(12.0),
+                            RichText::new(tr!(
+                                l,
+                                "Licensed under the MIT license",
+                                "Lizenz: MIT",
+                                "MIT lisansı ile lisanslanmıştır"
+                            ))
+                            .color(weak())
+                            .size(12.0),
                         );
                         ui.add_space(10.0);
-                        if ui.button(tr!(l, "Close", "Schließen")).clicked() {
+                        if ui.button(tr!(l, "Close", "Schließen", "Kapat")).clicked() {
                             close = true;
                         }
                     });

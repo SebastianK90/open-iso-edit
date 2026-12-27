@@ -1,10 +1,11 @@
-//! English / German UI strings. Strings live inline at the call site:
-//! `tr!(lang, "Open", "Öffnen")` keeps both languages next to each other.
+//! English / German / Turkish UI strings. Strings live inline at the call site:
+//! `tr!(lang, "Open", "Öffnen", "Aç")` keeps all languages next to each other.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     En,
     De,
+    Tr,
 }
 
 impl Lang {
@@ -15,6 +16,8 @@ impl Lang {
             .unwrap_or_default();
         if v.to_ascii_lowercase().starts_with("de") {
             Lang::De
+        } else if v.to_ascii_lowercase().starts_with("tr") {
+            Lang::Tr
         } else {
             Lang::En
         }
@@ -23,12 +26,14 @@ impl Lang {
         match self {
             Lang::En => "en",
             Lang::De => "de",
+            Lang::Tr => "tr",
         }
     }
     pub fn from_code(s: &str) -> Option<Lang> {
         match s {
             "en" => Some(Lang::En),
             "de" => Some(Lang::De),
+            "tr" => Some(Lang::Tr),
             _ => None,
         }
     }
@@ -45,18 +50,19 @@ impl Lang {
             let _ = std::fs::write(f, self.code());
         }
     }
-    pub fn pick<'a>(self, en: &'a str, de: &'a str) -> &'a str {
+    pub fn pick<'a>(self, en: &'a str, de: &'a str, tr: &'a str) -> &'a str {
         match self {
             Lang::En => en,
             Lang::De => de,
+            Lang::Tr => tr,
         }
     }
 }
 
 #[macro_export]
 macro_rules! tr {
-    ($l:expr, $en:literal, $de:literal) => {
-        $l.pick($en, $de)
+    ($l:expr, $en:literal, $de:literal, $tr:literal) => {
+        $l.pick($en, $de, $tr)
     };
 }
 

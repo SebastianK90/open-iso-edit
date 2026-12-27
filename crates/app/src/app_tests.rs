@@ -191,6 +191,7 @@ fn unsaved_changes_are_not_lost_without_asking() {
     for (lang, cancel, discard) in [
         (Lang::En, "Cancel", "Discard"),
         (Lang::De, "Abbrechen", "Verwerfen"),
+        (Lang::Tr, "İptal", "Değişiklikleri at"),
     ] {
         let mut ui = Ui::with_project(lang);
         assert!(ui.close_window(), "nothing changed: no question");
@@ -287,10 +288,14 @@ fn no_edits_while_a_job_runs() {
     let mut ui = Ui::with_project(Lang::En);
     let before = ui.names();
     let (finish, wait) = channel::<()>();
-    ui.app.job = Some(spawn(["Busy".into(), "Busy".into()], &ui.ctx, move |_| {
-        let _ = wait.recv();
-        Done::Cancelled
-    }));
+    ui.app.job = Some(spawn(
+        ["Busy".into(), "Busy".into(), "Busy".into()],
+        &ui.ctx,
+        move |_| {
+            let _ = wait.recv();
+            Done::Cancelled
+        },
+    ));
     ui.select("b.bin");
     ui.key(Key::Delete, Modifiers::NONE);
     ui.key(Key::N, Modifiers::COMMAND);
@@ -308,23 +313,32 @@ fn no_edits_while_a_job_runs() {
 }
 
 #[test]
-fn every_screen_draws_in_both_languages() {
-    let check = |ui: &mut Ui, en: &str, de: &str| {
-        for (lang, yes, no) in [(Lang::En, en, de), (Lang::De, de, en)] {
+fn every_screen_draws_in_all_languages() {
+    let check = |ui: &mut Ui, en: &str, de: &str, tr: &str| {
+        for (lang, yes, no) in [
+            (Lang::En, en, [de, tr]),
+            (Lang::De, de, [en, tr]),
+            (Lang::Tr, tr, [en, de]),
+        ] {
             ui.app.lang = lang;
             ui.settle();
             let px = ui.frame(RawInput::default());
             assert!(px.iter().any(|&p| p != px[0]), "{yes}: blank screen");
-            assert!(ui.shows(yes) && !ui.shows(no), "{yes}: {:?}", ui.texts);
+            assert!(
+                ui.shows(yes) && !no.iter().any(|n| ui.shows(n)),
+                "{yes}: {:?}",
+                ui.texts
+            );
         }
     };
     check(
         &mut Ui::new(Lang::En),
         "Create, edit, extract",
         "Abbilder erstellen",
+        "Disk görüntüleri oluşturun",
     );
     let mut ui = Ui::with_project(Lang::En);
-    check(&mut ui, "FOLDERS", "ORDNER");
+    check(&mut ui, "FOLDERS", "ORDNER", "KLASÖRLER");
     ui.app.filter = "a.txt".into();
     ui.settle();
     assert!(ui.shows("a.txt") && !ui.shows("b.bin"));
@@ -333,15 +347,35 @@ fn every_screen_draws_in_both_languages() {
         hashes: Hashes::default(),
         compare: "abc".into(),
     };
-    for (dialog, en, de) in [
-        (Dialog::NewFolder("x".into()), "Cancel", "Abbrechen"),
-        (Dialog::Rename(1, "x".into()), "Cancel", "Abbrechen"),
-        (hash, "No match", "Keine Übereinstimmung"),
-        (Dialog::Confirm(Pending::New), "Discard", "Verwerfen"),
-        (Dialog::About, "Licensed under", "Lizenz: MIT"),
+    for (dialog, en, de, tr) in [
+        (
+            Dialog::NewFolder("x".into()),
+            "Cancel",
+            "Abbrechen",
+            "İptal",
+        ),
+        (
+            Dialog::Rename(1, "x".into()),
+            "Cancel",
+            "Abbrechen",
+            "İptal",
+        ),
+        (hash, "No match", "Keine Übereinstimmung", "Eşleşme yok"),
+        (
+            Dialog::Confirm(Pending::New),
+            "Discard",
+            "Verwerfen",
+            "Değişiklikleri at",
+        ),
+        (
+            Dialog::About,
+            "Licensed under",
+            "Lizenz: MIT",
+            "MIT lisansı",
+        ),
     ] {
         ui.app.dialog = dialog;
-        check(&mut ui, en, de);
+        check(&mut ui, en, de, tr);
     }
 }
 
