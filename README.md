@@ -6,7 +6,7 @@
 
 A fast, modern, open-source editor for CD/DVD/BD disc images, written in Rust.
 Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild it
-(bootable images stay bootable). Runs on Linux, Windows and macOS.
+(bootable images stay bootable). Runs on Linux and Windows.
 
 ![Main window](docs/screenshots/main-en.png)
 
