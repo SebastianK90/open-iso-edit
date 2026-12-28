@@ -3,11 +3,10 @@
 use super::*;
 use egui::{Event, PointerButton, RawInput, Shape, ViewportCommand, ViewportEvent, ViewportId};
 
-const SIZE: egui::Vec2 = vec2(1100.0, 700.0);
-
 struct Ui {
     ctx: egui::Context,
     app: App,
+    size: egui::Vec2,
     painter: crate::soft::Painter,
     /// Text drawn in the last frame and where.
     texts: Vec<(String, egui::Rect)>,
@@ -33,6 +32,7 @@ impl Ui {
         let mut ui = Ui {
             ctx,
             app,
+            size: vec2(1100.0, 700.0),
             painter: Default::default(),
             texts: vec![],
             commands: vec![],
@@ -58,7 +58,7 @@ impl Ui {
 
     /// One frame, drawn into pixels like the real window does.
     fn frame(&mut self, mut raw: RawInput) -> Vec<u32> {
-        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE));
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size));
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.ui(ui));
         fn collect(s: &Shape, v: &mut Vec<(String, egui::Rect)>) {
@@ -79,7 +79,7 @@ impl Ui {
         let prims = self
             .ctx
             .tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
-        let (w, h) = (SIZE.x as usize, SIZE.y as usize);
+        let (w, h) = (self.size.x as usize, self.size.y as usize);
         let mut px = vec![0; w * h];
         self.painter
             .paint(&mut px, w, h, out.pixels_per_point, &prims);
@@ -376,6 +376,31 @@ fn every_screen_draws_in_all_languages() {
     ] {
         ui.app.dialog = dialog;
         check(&mut ui, en, de, tr);
+    }
+}
+
+/// Labels differ in length per language: from the default window width up, the toolbar must
+/// leave room for the search box.
+#[test]
+fn toolbar_fits_in_all_languages() {
+    for (lang, hint) in [
+        (Lang::En, "Search…"),
+        (Lang::De, "Suchen…"),
+        (Lang::Tr, "Ara…"),
+    ] {
+        assert_eq!(Lang::from_code(lang.code()), Some(lang), "saved language");
+        let mut ui = Ui::with_project(lang);
+        let mut hint_width = |width: f32| {
+            ui.size.x = width;
+            ui.settle();
+            let found = ui.texts.iter().find(|(t, _)| t.contains(hint));
+            found.expect("search box").1.width()
+        };
+        let full = hint_width(2000.0);
+        for width in (924..1700).step_by(32) {
+            let w = hint_width(width as f32);
+            assert!(w >= full, "{lang:?}, {width} px wide: search box cut off");
+        }
     }
 }
 
