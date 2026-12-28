@@ -1,36 +1,62 @@
-//! English / German UI strings. Strings live inline at the call site:
-//! `tr!(lang, "Open", "Öffnen")` keeps both languages next to each other.
+//! The UI languages. The texts themselves are in `strings.rs`.
 
+/// The order of the languages in the menu and in every row of `strings.rs`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     En,
+    Cs,
     De,
+    Es,
+    It,
+    Tr,
+    Ja,
 }
 
 impl Lang {
+    pub const ALL: [Lang; 7] = [
+        Lang::En,
+        Lang::Cs,
+        Lang::De,
+        Lang::Es,
+        Lang::It,
+        Lang::Tr,
+        Lang::Ja,
+    ];
+
     pub fn detect() -> Lang {
         let v = ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
             .find_map(|k| std::env::var(k).ok().filter(|s| !s.is_empty()))
-            .unwrap_or_default();
-        if v.to_ascii_lowercase().starts_with("de") {
-            Lang::De
-        } else {
-            Lang::En
-        }
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let found = Lang::ALL.into_iter().find(|l| v.starts_with(l.code()));
+        found.unwrap_or(Lang::En)
     }
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
+            Lang::Cs => "cs",
             Lang::De => "de",
+            Lang::Es => "es",
+            Lang::It => "it",
+            Lang::Tr => "tr",
+            Lang::Ja => "ja",
+        }
+    }
+    /// The language's name in that language, for the menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::En => "English",
+            Lang::Cs => "Čeština",
+            Lang::De => "Deutsch",
+            Lang::Es => "Español",
+            Lang::It => "Italiano",
+            Lang::Tr => "Türkçe",
+            Lang::Ja => "日本語",
         }
     }
     pub fn from_code(s: &str) -> Option<Lang> {
-        match s {
-            "en" => Some(Lang::En),
-            "de" => Some(Lang::De),
-            _ => None,
-        }
+        Lang::ALL.into_iter().find(|l| l.code() == s)
     }
     /// Saved choice, else the system language.
     pub fn load() -> Lang {
@@ -45,18 +71,25 @@ impl Lang {
             let _ = std::fs::write(f, self.code());
         }
     }
-    pub fn pick<'a>(self, en: &'a str, de: &'a str) -> &'a str {
-        match self {
-            Lang::En => en,
-            Lang::De => de,
-        }
-    }
 }
 
+/// All translations of an English text. Unknown texts do not compile.
+#[macro_export]
+macro_rules! row {
+    ($en:literal) => {{
+        const ROW: &$crate::strings::Row = $crate::strings::row($en);
+        ROW
+    }};
+}
+
+/// `tr!(lang, "Open")`, or `tr!(lang, "{} files", 3)` for a text with a value in it.
 #[macro_export]
 macro_rules! tr {
-    ($l:expr, $en:literal, $de:literal) => {
-        $l.pick($en, $de)
+    ($l:expr, $en:literal) => {
+        $crate::row!($en)[$l as usize]
+    };
+    ($l:expr, $en:literal, $value:expr) => {
+        $crate::row!($en)[$l as usize].replace("{}", &$value.to_string())
     };
 }
 

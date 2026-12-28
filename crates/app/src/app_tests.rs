@@ -1,13 +1,15 @@
 //! Drives the real UI without a window: feeds egui input events and reads back the drawn text.
 
 use super::*;
+use crate::strings::STRINGS;
 use egui::{Event, PointerButton, RawInput, Shape, ViewportCommand, ViewportEvent, ViewportId};
-
-const SIZE: egui::Vec2 = vec2(1100.0, 700.0);
 
 struct Ui {
     ctx: egui::Context,
     app: App,
+    size: egui::Vec2,
+    /// Draw pixels? Slow, so tests that only need the layout turn it off.
+    paint: bool,
     painter: crate::soft::Painter,
     /// Text drawn in the last frame and where.
     texts: Vec<(String, egui::Rect)>,
@@ -33,6 +35,8 @@ impl Ui {
         let mut ui = Ui {
             ctx,
             app,
+            size: vec2(1100.0, 700.0),
+            paint: true,
             painter: Default::default(),
             texts: vec![],
             commands: vec![],
@@ -58,7 +62,7 @@ impl Ui {
 
     /// One frame, drawn into pixels like the real window does.
     fn frame(&mut self, mut raw: RawInput) -> Vec<u32> {
-        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE));
+        raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size));
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.ui(ui));
         fn collect(s: &Shape, v: &mut Vec<(String, egui::Rect)>) {
@@ -79,10 +83,12 @@ impl Ui {
         let prims = self
             .ctx
             .tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
-        let (w, h) = (SIZE.x as usize, SIZE.y as usize);
+        let (w, h) = (self.size.x as usize, self.size.y as usize);
         let mut px = vec![0; w * h];
-        self.painter
-            .paint(&mut px, w, h, out.pixels_per_point, &prims);
+        if self.paint {
+            self.painter
+                .paint(&mut px, w, h, out.pixels_per_point, &prims);
+        }
         self.painter.free(&out.textures_delta);
         out.textures_delta.clear();
         px
@@ -188,10 +194,8 @@ fn tmp(name: &str) -> PathBuf {
 
 #[test]
 fn unsaved_changes_are_not_lost_without_asking() {
-    for (lang, cancel, discard) in [
-        (Lang::En, "Cancel", "Discard"),
-        (Lang::De, "Abbrechen", "Verwerfen"),
-    ] {
+    for lang in Lang::ALL {
+        let (cancel, discard) = (tr!(lang, "Cancel"), tr!(lang, "Discard"));
         let mut ui = Ui::with_project(lang);
         assert!(ui.close_window(), "nothing changed: no question");
 
@@ -287,10 +291,14 @@ fn no_edits_while_a_job_runs() {
     let mut ui = Ui::with_project(Lang::En);
     let before = ui.names();
     let (finish, wait) = channel::<()>();
-    ui.app.job = Some(spawn(["Busy".into(), "Busy".into()], &ui.ctx, move |_| {
-        let _ = wait.recv();
-        Done::Cancelled
-    }));
+    ui.app.job = Some(spawn(
+        (row!("Extracting"), String::new()),
+        &ui.ctx,
+        move |_| {
+            let _ = wait.recv();
+            Done::Cancelled
+        },
+    ));
     ui.select("b.bin");
     ui.key(Key::Delete, Modifiers::NONE);
     ui.key(Key::N, Modifiers::COMMAND);
@@ -308,23 +316,28 @@ fn no_edits_while_a_job_runs() {
 }
 
 #[test]
-fn every_screen_draws_in_both_languages() {
-    let check = |ui: &mut Ui, en: &str, de: &str| {
-        for (lang, yes, no) in [(Lang::En, en, de), (Lang::De, de, en)] {
+fn every_screen_draws_in_all_languages() {
+    let check = |ui: &mut Ui, row: &Row| {
+        for lang in Lang::ALL {
             ui.app.lang = lang;
             ui.settle();
             let px = ui.frame(RawInput::default());
+            let yes = row[lang as usize];
             assert!(px.iter().any(|&p| p != px[0]), "{yes}: blank screen");
-            assert!(ui.shows(yes) && !ui.shows(no), "{yes}: {:?}", ui.texts);
+            assert!(ui.shows(yes), "{yes}: {:?}", ui.texts);
+            let other = ui
+                .texts
+                .iter()
+                .find(|(t, _)| t != yes && row.contains(&t.as_str()));
+            assert!(other.is_none(), "{lang:?}: {other:?}");
         }
     };
     check(
         &mut Ui::new(Lang::En),
-        "Create, edit, extract",
-        "Abbilder erstellen",
+        row!("Create, edit, extract and burn disc images. Fast."),
     );
     let mut ui = Ui::with_project(Lang::En);
-    check(&mut ui, "FOLDERS", "ORDNER");
+    check(&mut ui, row!("FOLDERS"));
     ui.app.filter = "a.txt".into();
     ui.settle();
     assert!(ui.shows("a.txt") && !ui.shows("b.bin"));
@@ -333,15 +346,71 @@ fn every_screen_draws_in_both_languages() {
         hashes: Hashes::default(),
         compare: "abc".into(),
     };
-    for (dialog, en, de) in [
-        (Dialog::NewFolder("x".into()), "Cancel", "Abbrechen"),
-        (Dialog::Rename(1, "x".into()), "Cancel", "Abbrechen"),
-        (hash, "No match", "Keine Übereinstimmung"),
-        (Dialog::Confirm(Pending::New), "Discard", "Verwerfen"),
-        (Dialog::About, "Licensed under", "Lizenz: MIT"),
+    for (dialog, row) in [
+        (Dialog::NewFolder("x".into()), row!("Cancel")),
+        (Dialog::Rename(1, "x".into()), row!("Cancel")),
+        (hash, row!("No match")),
+        (Dialog::Confirm(Pending::New), row!("Discard")),
+        (Dialog::About, row!("Licensed under the MIT license")),
     ] {
         ui.app.dialog = dialog;
-        check(&mut ui, en, de);
+        check(&mut ui, row);
+    }
+}
+
+#[test]
+fn language_menu_switches_and_remembers() {
+    let mut ui = Ui::with_project(Lang::En);
+    for lang in Lang::ALL.into_iter().rev() {
+        ui.click(&format!(
+            "{}  {}  {}",
+            ic::TRANSLATE,
+            ui.app.lang.name(),
+            ic::CARET_DOWN
+        ));
+        for l in Lang::ALL {
+            assert!(ui.shows(l.name()), "{} is not in the menu", l.name());
+        }
+        ui.click(lang.name());
+        assert!(ui.app.lang == lang && ui.shows(tr!(lang, "FOLDERS")));
+        assert_eq!(Lang::load(), lang);
+    }
+}
+
+#[test]
+fn translations_are_complete() {
+    for (i, row) in STRINGS.iter().enumerate() {
+        let values = row[0].matches("{}").count();
+        for text in row {
+            assert!(!text.trim().is_empty(), "missing: {row:?}");
+            assert_eq!(text.matches("{}").count(), values, "{text:?}");
+        }
+        assert!(
+            STRINGS[..i].iter().all(|r| r[0] != row[0]),
+            "twice: {row:?}"
+        );
+    }
+}
+
+/// Labels differ in length per language: from the default window width up, the toolbar must
+/// leave room for the search box.
+#[test]
+fn toolbar_fits_in_all_languages() {
+    for lang in Lang::ALL {
+        let hint = tr!(lang, "Search…");
+        let mut ui = Ui::with_project(lang);
+        ui.paint = false;
+        let mut hint_width = |width: f32| {
+            ui.size.x = width;
+            ui.settle();
+            let found = ui.texts.iter().find(|(t, _)| t.contains(hint));
+            found.expect("search box").1.width()
+        };
+        let full = hint_width(2000.0);
+        for width in (924..1700).step_by(32) {
+            let w = hint_width(width as f32);
+            assert!(w >= full, "{lang:?}, {width} px wide: search box cut off");
+        }
     }
 }
 
@@ -367,7 +436,11 @@ fn fonts_have_every_icon_and_character() {
         icons += 1;
     }
     assert!(icons > 30, "only found {icons} icons");
-    let code = src.lines().filter(|l| !l.trim_start().starts_with("//"));
+    let texts = [src, include_str!("i18n.rs"), include_str!("strings.rs")];
+    let code = texts
+        .iter()
+        .flat_map(|s| s.lines())
+        .filter(|l| !l.trim_start().starts_with("//"));
     let mut boxes: Vec<char> = code.flat_map(str::chars).collect();
     // ● only appears in the window title, which the system draws.
     boxes.retain(|&c| !c.is_ascii() && c != '●' && missing(&c.to_string()));

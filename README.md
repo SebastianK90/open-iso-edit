@@ -6,7 +6,7 @@
 
 A fast, modern, open-source editor for CD/DVD/BD disc images, written in Rust.
 Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild it
-(bootable images stay bootable). Runs on Linux, Windows and macOS.
+(bootable images stay bootable). Runs on Linux and Windows.
 
 ![Main window](docs/screenshots/main-en.png)
 
@@ -19,7 +19,7 @@ Open an ISO, browse it, add or remove files, extract, verify checksums, rebuild 
 | **Create** | New ISO from a folder or from scratch; writes ISO 9660 + Joliet + Rock Ridge, multi-extent files > 4 GB, boot info table patching (isolinux/GRUB) |
 | **Extract** | Selection, folders or the whole image; parallel, keeps timestamps, permissions and symlinks |
 | **Verify** | MD5, SHA-1, SHA-256 and CRC32 in a single pass; paste a published checksum to compare |
-| **UI** | Dark theme, folder tree, sortable file list, recursive search, progress with throughput and ETA, cancel anytime, English and German UI |
+| **UI** | Dark theme, folder tree, sortable file list, recursive search, progress with throughput and ETA, cancel anytime, UI in English, Czech, German, Spanish, Italian, Turkish and Japanese |
 
 Keyboard: `Ctrl+O` open · `Ctrl+N` new · `Ctrl+S` save ISO · `Ctrl+E` extract · `Del` delete · `F2` rename · `Backspace` up · `Ctrl+A` select all.
 
@@ -90,6 +90,7 @@ Fuzzing (nightly + `cargo install cargo-fuzz`, seeds need `xorriso` and `udftool
 | | |
 |---|---|
 | ![Context menu](docs/screenshots/context-menu.png) | ![Checksums](docs/screenshots/checksums.png) |
+| ![Language menu](docs/screenshots/language-menu.png) | |
 
 ## License
 
