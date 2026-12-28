@@ -106,8 +106,9 @@ pub fn set_light(ctx: &egui::Context, light: bool) {
 }
 
 pub fn apply(ctx: &egui::Context) {
-    // Embedded fonts are subsets (Latin/Greek/Cyrillic text, hex digits, the icons we
-    // use): ~100 KB instead of ~2 MB. Other scripts come from installed system fonts.
+    // Embedded fonts are subsets (Latin/Greek/Cyrillic text, hex digits, the icons and
+    // the Japanese characters we use): ~170 KB instead of several MB. Other scripts come
+    // from installed system fonts.
     let mut fonts = egui::FontDefinitions::empty();
     let mut add = |name: &str, bytes: &'static [u8], y: f32| {
         let data = egui::FontData::from_static(bytes).tweak(egui::FontTweak {
@@ -138,14 +139,19 @@ pub fn apply(ctx: &egui::Context) {
         include_bytes!("../assets/fonts/Phosphor.subset.ttf"),
         0.1,
     );
+    add(
+        "japanese",
+        include_bytes!("../assets/fonts/NotoSansJP-Light.subset.ttf"),
+        0.0,
+    );
     let fam = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     fonts.families.insert(
         FontFamily::Proportional,
-        fam(&["ubuntu", "icons", "phosphor"]),
+        fam(&["ubuntu", "icons", "phosphor", "japanese"]),
     );
     fonts.families.insert(
         FontFamily::Monospace,
-        fam(&["hack", "ubuntu", "icons", "phosphor"]),
+        fam(&["hack", "ubuntu", "icons", "phosphor", "japanese"]),
     );
     // Tests check the embedded fonts alone.
     if !cfg!(test) {

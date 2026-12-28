@@ -4,6 +4,7 @@ mod app;
 mod i18n;
 mod recent;
 mod soft;
+mod strings;
 mod theme;
 
 fn main() -> Result<(), winit::error::EventLoopError> {

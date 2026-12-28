@@ -1,12 +1,15 @@
 //! Drives the real UI without a window: feeds egui input events and reads back the drawn text.
 
 use super::*;
+use crate::strings::STRINGS;
 use egui::{Event, PointerButton, RawInput, Shape, ViewportCommand, ViewportEvent, ViewportId};
 
 struct Ui {
     ctx: egui::Context,
     app: App,
     size: egui::Vec2,
+    /// Draw pixels? Slow, so tests that only need the layout turn it off.
+    paint: bool,
     painter: crate::soft::Painter,
     /// Text drawn in the last frame and where.
     texts: Vec<(String, egui::Rect)>,
@@ -33,6 +36,7 @@ impl Ui {
             ctx,
             app,
             size: vec2(1100.0, 700.0),
+            paint: true,
             painter: Default::default(),
             texts: vec![],
             commands: vec![],
@@ -81,8 +85,10 @@ impl Ui {
             .tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
         let (w, h) = (self.size.x as usize, self.size.y as usize);
         let mut px = vec![0; w * h];
-        self.painter
-            .paint(&mut px, w, h, out.pixels_per_point, &prims);
+        if self.paint {
+            self.painter
+                .paint(&mut px, w, h, out.pixels_per_point, &prims);
+        }
         self.painter.free(&out.textures_delta);
         out.textures_delta.clear();
         px
@@ -188,11 +194,8 @@ fn tmp(name: &str) -> PathBuf {
 
 #[test]
 fn unsaved_changes_are_not_lost_without_asking() {
-    for (lang, cancel, discard) in [
-        (Lang::En, "Cancel", "Discard"),
-        (Lang::De, "Abbrechen", "Verwerfen"),
-        (Lang::Tr, "İptal", "Değişiklikleri at"),
-    ] {
+    for lang in Lang::ALL {
+        let (cancel, discard) = (tr!(lang, "Cancel"), tr!(lang, "Discard"));
         let mut ui = Ui::with_project(lang);
         assert!(ui.close_window(), "nothing changed: no question");
 
@@ -289,7 +292,7 @@ fn no_edits_while_a_job_runs() {
     let before = ui.names();
     let (finish, wait) = channel::<()>();
     ui.app.job = Some(spawn(
-        ["Busy".into(), "Busy".into(), "Busy".into()],
+        (row!("Extracting"), String::new()),
         &ui.ctx,
         move |_| {
             let _ = wait.recv();
@@ -314,31 +317,27 @@ fn no_edits_while_a_job_runs() {
 
 #[test]
 fn every_screen_draws_in_all_languages() {
-    let check = |ui: &mut Ui, en: &str, de: &str, tr: &str| {
-        for (lang, yes, no) in [
-            (Lang::En, en, [de, tr]),
-            (Lang::De, de, [en, tr]),
-            (Lang::Tr, tr, [en, de]),
-        ] {
+    let check = |ui: &mut Ui, row: &Row| {
+        for lang in Lang::ALL {
             ui.app.lang = lang;
             ui.settle();
             let px = ui.frame(RawInput::default());
+            let yes = row[lang as usize];
             assert!(px.iter().any(|&p| p != px[0]), "{yes}: blank screen");
-            assert!(
-                ui.shows(yes) && !no.iter().any(|n| ui.shows(n)),
-                "{yes}: {:?}",
-                ui.texts
-            );
+            assert!(ui.shows(yes), "{yes}: {:?}", ui.texts);
+            let other = ui
+                .texts
+                .iter()
+                .find(|(t, _)| t != yes && row.contains(&t.as_str()));
+            assert!(other.is_none(), "{lang:?}: {other:?}");
         }
     };
     check(
         &mut Ui::new(Lang::En),
-        "Create, edit, extract",
-        "Abbilder erstellen",
-        "Disk görüntüleri oluşturun",
+        row!("Create, edit, extract and burn disc images. Fast."),
     );
     let mut ui = Ui::with_project(Lang::En);
-    check(&mut ui, "FOLDERS", "ORDNER", "KLASÖRLER");
+    check(&mut ui, row!("FOLDERS"));
     ui.app.filter = "a.txt".into();
     ui.settle();
     assert!(ui.shows("a.txt") && !ui.shows("b.bin"));
@@ -347,35 +346,49 @@ fn every_screen_draws_in_all_languages() {
         hashes: Hashes::default(),
         compare: "abc".into(),
     };
-    for (dialog, en, de, tr) in [
-        (
-            Dialog::NewFolder("x".into()),
-            "Cancel",
-            "Abbrechen",
-            "İptal",
-        ),
-        (
-            Dialog::Rename(1, "x".into()),
-            "Cancel",
-            "Abbrechen",
-            "İptal",
-        ),
-        (hash, "No match", "Keine Übereinstimmung", "Eşleşme yok"),
-        (
-            Dialog::Confirm(Pending::New),
-            "Discard",
-            "Verwerfen",
-            "Değişiklikleri at",
-        ),
-        (
-            Dialog::About,
-            "Licensed under",
-            "Lizenz: MIT",
-            "MIT lisansı",
-        ),
+    for (dialog, row) in [
+        (Dialog::NewFolder("x".into()), row!("Cancel")),
+        (Dialog::Rename(1, "x".into()), row!("Cancel")),
+        (hash, row!("No match")),
+        (Dialog::Confirm(Pending::New), row!("Discard")),
+        (Dialog::About, row!("Licensed under the MIT license")),
     ] {
         ui.app.dialog = dialog;
-        check(&mut ui, en, de, tr);
+        check(&mut ui, row);
+    }
+}
+
+#[test]
+fn language_menu_switches_and_remembers() {
+    let mut ui = Ui::with_project(Lang::En);
+    for lang in Lang::ALL.into_iter().rev() {
+        ui.click(&format!(
+            "{}  {}  {}",
+            ic::TRANSLATE,
+            ui.app.lang.name(),
+            ic::CARET_DOWN
+        ));
+        for l in Lang::ALL {
+            assert!(ui.shows(l.name()), "{} is not in the menu", l.name());
+        }
+        ui.click(lang.name());
+        assert!(ui.app.lang == lang && ui.shows(tr!(lang, "FOLDERS")));
+        assert_eq!(Lang::load(), lang);
+    }
+}
+
+#[test]
+fn translations_are_complete() {
+    for (i, row) in STRINGS.iter().enumerate() {
+        let values = row[0].matches("{}").count();
+        for text in row {
+            assert!(!text.trim().is_empty(), "missing: {row:?}");
+            assert_eq!(text.matches("{}").count(), values, "{text:?}");
+        }
+        assert!(
+            STRINGS[..i].iter().all(|r| r[0] != row[0]),
+            "twice: {row:?}"
+        );
     }
 }
 
@@ -383,13 +396,10 @@ fn every_screen_draws_in_all_languages() {
 /// leave room for the search box.
 #[test]
 fn toolbar_fits_in_all_languages() {
-    for (lang, hint) in [
-        (Lang::En, "Search…"),
-        (Lang::De, "Suchen…"),
-        (Lang::Tr, "Ara…"),
-    ] {
-        assert_eq!(Lang::from_code(lang.code()), Some(lang), "saved language");
+    for lang in Lang::ALL {
+        let hint = tr!(lang, "Search…");
         let mut ui = Ui::with_project(lang);
+        ui.paint = false;
         let mut hint_width = |width: f32| {
             ui.size.x = width;
             ui.settle();
@@ -426,7 +436,11 @@ fn fonts_have_every_icon_and_character() {
         icons += 1;
     }
     assert!(icons > 30, "only found {icons} icons");
-    let code = src.lines().filter(|l| !l.trim_start().starts_with("//"));
+    let texts = [src, include_str!("i18n.rs"), include_str!("strings.rs")];
+    let code = texts
+        .iter()
+        .flat_map(|s| s.lines())
+        .filter(|l| !l.trim_start().starts_with("//"));
     let mut boxes: Vec<char> = code.flat_map(str::chars).collect();
     // ● only appears in the window title, which the system draws.
     boxes.retain(|&c| !c.is_ascii() && c != '●' && missing(&c.to_string()));
