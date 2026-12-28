@@ -90,6 +90,7 @@ Fuzzing (nightly + `cargo install cargo-fuzz`, seeds need `xorriso` and `udftool
 | | |
 |---|---|
 | ![Context menu](docs/screenshots/context-menu.png) | ![Checksums](docs/screenshots/checksums.png) |
+| ![Language menu](docs/screenshots/language-menu.png) | |
 
 ## License
 
